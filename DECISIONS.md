@@ -7,3 +7,9 @@ Reports include both term report cards and weekly updates. Staff save drafts and
 Start with web access; build PWA installation later. App-store publication is not required for launch. Functionality precedes branding and final visual design.
 
 The implementation uses a small, dependency-free local Node/SQLite server to establish working persisted workflows immediately. This is a development foundation, not a completed production service. Production hosting and authentication must be chosen before use with real families.
+
+## Public discovery — November 20, 2026
+
+The user clarified that families should be able to search crèches by area. Public discovery now includes only signed-up centres with published pages. Each centre gets a marketing-style public page, with its own hero photograph and theme colour controlled by its staff. This replaces the earlier assumption of no discovery directory. Private family and staff workspaces remain separate from public listings.
+
+No automatic external listings, competitor imports, paid ranking, real availability claims or public child information. Sample centres are clearly fictional. Production centre registration remains a subsequent step.

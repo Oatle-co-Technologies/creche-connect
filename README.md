@@ -45,3 +45,20 @@ Next: centre onboarding, staff/parent invitations, account recovery, configurabl
 - `tests/` — API workflow and access-control tests.
 
 The server stores UTC timestamps. Event dates and times currently represent the centre's South African local time. No email, push or calendar invitations are sent.
+
+## Public discovery and centre marketing pages
+
+The app now opens with a family-facing discovery experience. Public routes:
+
+- `/` — opening choice, area search and parent/staff access.
+- `/discover?area=Pretoria` — published, signed-up centres matching an area/suburb or city.
+- `/centres/little-oaks` — shareable centre marketing page and enquiry form.
+- `/workspace/public-page` — staff-only centre page editor.
+
+Staff can edit their own centre's hero headline, introduction, story, area, contact details, hours, ages, learning highlights and theme colour. The hero photograph is uploaded separately, resized in the browser to a maximum 1800px dimension and saved locally. Photograph changes take effect when uploaded; other page details use the Save action. The theme's button text switches between dark and light for contrast.
+
+Only centres with `registered=1` and `published=1` appear in public search or public profile endpoints. The staff visibility checkbox changes publication, not registration. Registration is server-controlled; self-service centre registration and approval are not implemented yet. All three seeded centres are fictional registered examples for local testing, not real businesses. Existing private data is preserved.
+
+Enquiries specify the selected public centre and appear only in that centre's staff inbox. Photographs are served only for published registered profiles (or the owning signed-in staff member). Image files are stored under ignored `data/uploads/`. Replaced images are not publicly accessible, but local file cleanup/retention still needs a production policy. The supplied illustration in `public/learning-space.svg` is an original sample placeholder, not a centre photograph.
+
+API tests cover public listing filters, hidden/unregistered exclusions, enquiry routing, profile ownership, invalid uploads, persistence and unpublished photo access, along with the existing private report workflow.

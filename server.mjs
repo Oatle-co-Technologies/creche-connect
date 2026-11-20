@@ -1,7 +1,8 @@
 import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { prepareCentres, publicColumns, publicCentre } from './centres.mjs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 const here=path.dirname(fileURLToPath(import.meta.url));
@@ -14,6 +15,9 @@ CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id INTEGER REFER
 CREATE TABLE IF NOT EXISTS children(id INTEGER PRIMARY KEY,name TEXT NOT NULL, class TEXT NOT NULL,centre INTEGER NOT NULL,parent INTEGER REFERENCES users(id));
 CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY,centre INTEGER NOT NULL,kind TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,child INTEGER REFERENCES children(id),author INTEGER REFERENCES users(id),published INTEGER NOT NULL DEFAULT 0,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS enquiries(id INTEGER PRIMARY KEY,centre INTEGER NOT NULL,name TEXT NOT NULL,email TEXT NOT NULL,body TEXT NOT NULL,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);`);
+prepareCentres(db);
+const uploadDir=path.join(path.dirname(process.env.DB_PATH||path.join(here,'data/app.sqlite')),'uploads');
+mkdirSync(uploadDir,{recursive:true});
 const hash=p=>{const salt=randomBytes(16).toString('hex');return salt+':'+scryptSync(p,salt,64).toString('hex');};
 const verify=(p,h)=>{const [salt,key]=h.split(':');return timingSafeEqual(scryptSync(p,salt,64),Buffer.from(key,'hex'));};
 if(!db.prepare('SELECT id FROM users LIMIT 1').get()) {
@@ -29,7 +33,7 @@ function limited(key,max=12){const now=Date.now(),a=attempts.get(key);if(!a||now
 const q=(sql,...args)=>db.prepare(sql).all(...args);
 const clean=(v,max=8000)=>typeof v==='string'?v.trim().slice(0,max):'';
 function send(res,status,data){res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data));}
-async function body(req){let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>20000)throw Error('Request too large');}return JSON.parse(raw||'{}');}
+async function body(req,max=20000){let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>max)throw Error('Request too large');}return JSON.parse(raw||'{}');}
 const server=http.createServer(async(req,res)=>{
  res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','same-origin');res.setHeader('X-Frame-Options','DENY');
  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
@@ -39,6 +43,18 @@ const server=http.createServer(async(req,res)=>{
  if(mutating&&req.headers.origin!==`http://${host}:${port}`&&req.headers.origin!==`http://localhost:${port}`)return send(res,403,{error:'Please use the local application to submit this request.'});
  const token=(req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith('session='))?.slice(8);
  const user=token?db.prepare('SELECT u.id,u.name,u.role,u.centre FROM sessions s JOIN users u ON u.id=s.user_id WHERE token=? AND expires>?').get(digest(token),Date.now()):null;
+ if(route==='/api/centres'&&req.method==='GET') {
+ const area=clean(url.searchParams.get('area'),100);
+ // Treat user input literally; % and _ are not wildcard search operators.
+ const term='%'+area.replace(/[\\%_]/g,c=>'\\'+c)+'%';
+ const list=db.prepare(`SELECT ${publicColumns} FROM centres WHERE registered=1 AND published=1 AND (area LIKE ? ESCAPE '\\' OR city LIKE ? ESCAPE '\\') ORDER BY name`).all(term,term);
+ return send(res,200,{centres:list.map(publicCentre)});
+ }
+ if(route==='/api/areas'&&req.method==='GET')return send(res,200,{areas:db.prepare('SELECT DISTINCT area,city FROM centres WHERE registered=1 AND published=1 ORDER BY area').all()});
+ if(/^\/api\/centres\/[a-z0-9-]+$/.test(route)&&req.method==='GET') {
+ const centre=db.prepare(`SELECT ${publicColumns} FROM centres WHERE slug=? AND registered=1 AND published=1`).get(route.split('/')[3]);
+ return send(res,centre?200:404,centre?{centre:publicCentre(centre)}:{error:'This crèche page is not available.'});
+ }
  if(route==='/api/session'&&req.method==='GET')return send(res,200,{user:user||null});
  if(route==='/api/login'&&req.method==='POST'){
  if(limited('login:'+req.socket.remoteAddress))return send(res,429,{error:'Too many attempts. Try again in ten minutes.'});
@@ -51,13 +67,46 @@ const server=http.createServer(async(req,res)=>{
  if(limited('enquiry:'+req.socket.remoteAddress,10))return send(res,429,{error:'Please try again later.'});
  const b=await body(req),name=clean(b.name,100),email=clean(b.email,254),text=clean(b.body);
  if(!name||!/^\S+@\S+\.\S+$/.test(email)||!text)return send(res,400,{error:'Enter your name, email and enquiry.'});
- db.prepare('INSERT INTO enquiries(centre,name,email,body) VALUES(1,?,?,?)').run(name,email,text);return send(res,201,{ok:true});}
+ const centreId=Number(b.centre);
+ if(!db.prepare('SELECT id FROM centres WHERE id=? AND registered=1 AND published=1').get(centreId))return send(res,404,{error:'Choose an available crèche before sending an enquiry.'});
+ db.prepare('INSERT INTO enquiries(centre,name,email,body) VALUES(?,?,?,?)').run(centreId,name,email,text);return send(res,201,{ok:true});}
  if(route.startsWith('/api/')){
  if(!user)return send(res,401,{error:'Please sign in.'});
+ if(route==='/api/centre-profile'&&req.method==='GET') {
+ if(user.role!=='staff')return send(res,403,{error:'Only staff can manage the public page.'});
+ const centre=db.prepare(`SELECT ${publicColumns},published FROM centres WHERE id=? AND registered=1`).get(user.centre);
+ return send(res,centre?200:404,centre?{centre:publicCentre(centre)}:{error:'Centre not found.'});
+ }
+ if(route==='/api/centre-profile'&&req.method==='POST') {
+ if(user.role!=='staff')return send(res,403,{error:'Only staff can manage the public page.'});
+ const b=await body(req),fields=['name','area','city','headline','introduction','about','ages','hours','address','email','phone'];
+ const values=fields.map(f=>clean(b[f],f==='about'?4000:f==='introduction'?500:200));
+ if(values.slice(0,10).some(v=>!v)||!/^\S+@\S+\.\S+$/.test(b.email)||!/^#[0-9a-f]{6}$/i.test(b.theme))return send(res,400,{error:'Complete the required details and choose a theme colour.'});
+ const features=Array.isArray(b.features)?b.features.map(v=>clean(v,80)).filter(Boolean).slice(0,8):[];
+ if(!features.length)return send(res,400,{error:'Add at least one learning highlight.'});
+ const result=db.prepare(`UPDATE centres SET ${fields.map(f=>f+'=?').join(',')},features=?,theme=?,published=? WHERE id=? AND registered=1`).run(...values,JSON.stringify(features),b.theme,b.published===true?1:0,user.centre);
+ return send(res,result.changes?200:404,{ok:!!result.changes});
+ }
+ if(route==='/api/centre-hero'&&req.method==='POST') {
+ if(user.role!=='staff')return send(res,403,{error:'Only staff can change the hero photograph.'});
+ const centre=db.prepare('SELECT id FROM centres WHERE id=? AND registered=1').get(user.centre);
+ if(!centre)return send(res,404,{error:'Centre not found.'});
+ const b=await body(req,4500000);
+ if(b.remove===true){db.prepare("UPDATE centres SET hero_url='' WHERE id=?").run(user.centre);return send(res,200,{hero_url:''});}
+ const match=typeof b.image==='string'&&b.image.match(/^data:image\/(png|jpeg|webp);base64,([a-zA-Z0-9+/=]+)$/);
+ if(!match)return send(res,400,{error:'Choose a PNG, JPEG or WebP image.'});
+ const bytes=Buffer.from(match[2],'base64'),type=match[1];
+ const valid=(type==='png'&&bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))||(type==='jpeg'&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255)||(type==='webp'&&bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WEBP');
+ if(!valid||!bytes.length||bytes.length>3000000)return send(res,400,{error:'Use a valid image smaller than 3 MB.'});
+ const filename=randomBytes(16).toString('hex')+'.'+(type==='jpeg'?'jpg':type);
+ writeFileSync(path.join(uploadDir,filename),bytes);
+ const hero='/uploads/'+filename;db.prepare('UPDATE centres SET hero_url=? WHERE id=?').run(hero,user.centre);
+ return send(res,200,{hero_url:hero});
+ }
  if(route==='/api/workspace'&&req.method==='GET'){
  const children=user.role==='staff'?q('SELECT * FROM children WHERE centre=?',user.centre):q('SELECT * FROM children WHERE centre=? AND parent=?',user.centre,user.id);
  const entries=user.role==='staff'?q('SELECT * FROM entries WHERE centre=? ORDER BY id DESC',user.centre):q(`SELECT * FROM entries WHERE centre=? AND ((kind IN ('announcement','event') AND published=1) OR (kind='message' AND child IN (SELECT id FROM children WHERE parent=?)) OR (kind IN ('weekly','term') AND published=1 AND child IN (SELECT id FROM children WHERE parent=?))) ORDER BY id DESC`,user.centre,user.id,user.id);
- return send(res,200,{user,children,entries,enquiries:user.role==='staff'?q('SELECT * FROM enquiries WHERE centre=? ORDER BY id DESC',user.centre):[]});}
+ return send(res,200,{user,children,entries,centre:publicCentre(db.prepare(`SELECT ${publicColumns},published FROM centres WHERE id=?`).get(user.centre)),enquiries:user.role==='staff'?q('SELECT * FROM enquiries WHERE centre=? ORDER BY id DESC',user.centre):[]});}
  if(route==='/api/entries'&&req.method==='POST'){
  const b=await body(req),kind=clean(b.kind,30),title=clean(b.title,150),text=clean(b.body),child=Number(b.child)||null;
  if(!['announcement','event','message','weekly','term'].includes(kind)||!title||!text)return send(res,400,{error:'Complete the required fields.'});
@@ -73,9 +122,18 @@ const server=http.createServer(async(req,res)=>{
  const result=db.prepare("UPDATE entries SET published=1 WHERE id=? AND centre=? AND kind IN ('weekly','term','announcement','event')").run(Number(route.split('/')[3]),user.centre);return send(res,result.changes?200:404,{ok:!!result.changes});}
  return send(res,404,{error:'Not found.'});}
  if(req.method!=='GET')return send(res,405,{error:'Method not allowed.'});
- const files={'/':'index.html','/app.js':'app.js','/styles.css':'styles.css'};
+ if(/^\/uploads\/[a-f0-9]{32}\.(png|jpg|webp)$/.test(route)) {
+ const filename=route.slice('/uploads/'.length),full=path.join(uploadDir,filename);
+ // Only the current hero of a published, registered centre is public.
+ if(!db.prepare('SELECT id FROM centres WHERE hero_url=? AND registered=1 AND published=1').get(route)&&!(user?.role==='staff'&&db.prepare('SELECT id FROM centres WHERE hero_url=? AND id=?').get(route,user.centre)))return send(res,404,{error:'Image unavailable.'});
+ if(!existsSync(full))return send(res,404,{error:'Image unavailable.'});
+ res.setHeader('Content-Type',filename.endsWith('.jpg')?'image/jpeg':filename.endsWith('.png')?'image/png':'image/webp');res.setHeader('Cache-Control','no-cache');return res.end(readFileSync(full));
+ }
+ const appRoute=route==='/'||route==='/discover'||route==='/login'||/^\/centres\/[a-z0-9-]+$/.test(route)||/^\/workspace(?:\/[a-z-]+)?$/.test(route);
+ const files={'/app.js':'app.js','/styles.css':'styles.css','/learning-space.svg':'learning-space.svg'};
+ if(appRoute)files[route]='index.html';
  if(!files[route])return send(res,404,{error:'Not found.'});
- res.setHeader('Content-Type',route.endsWith('.js')?'text/javascript':route.endsWith('.css')?'text/css':'text/html');res.setHeader('Cache-Control','no-cache');res.end(readFileSync(path.join(here,'public',files[route])));
+ res.setHeader('Content-Type',route.endsWith('.js')?'text/javascript':route.endsWith('.css')?'text/css':route.endsWith('.svg')?'image/svg+xml':'text/html');res.setHeader('Cache-Control','no-cache');res.end(readFileSync(path.join(here,'public',files[route])));
  }catch(e){console.error(e.message);send(res,400,{error:'The request could not be processed.'});}
 });
 server.listen(port,host,()=>console.log(`Crèche Connect local development: http://${host}:${port}`));
