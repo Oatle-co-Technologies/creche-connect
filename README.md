@@ -4,7 +4,7 @@ A separate project from Creators, Oatle Kids and the company dashboard. The Litt
 
 ## Run in VS Code
 
-Node.js 24 or newer is required. Run `npm install` once to install the Web Push delivery library.
+Node.js 24 is used for hosted deployment. Run `npm install` once to install the Web Push delivery library.
 
 ```
 npm run dev
@@ -34,7 +34,7 @@ These accounts are explicitly for development, not production.
 
 ## Scope and next steps
 
-This is a locally running foundation. Do not expose this development server publicly or enter real child information yet. It binds to loopback and seeds development credentials. It is not deployed or connected to a GitHub remote. A web app manifest and push-only service worker are included; phone installation and delivery require a public HTTPS deployment.
+This is a locally running foundation. Do not expose this development server publicly or enter real child information yet. It binds to loopback and seeds development credentials. A hosted development demo is now deployed on Vercel with separate Prisma Postgres storage. A web app manifest and push-only service worker support installation on compatible phones. See hosted deployment below.
 
 Next: centre onboarding, staff/parent invitations, account recovery, configurable report templates, report editing and review, family links with multiple guardians, production database/hosting, backups, consent/retention processes, notification delivery, PWA installation and cross-device verification. Choose the production identity and storage setup before enrolling real families. Public enquiries are currently for the seeded centre only; the database keeps centre boundaries for private records.
 
@@ -123,7 +123,7 @@ Monthly and yearly calendars include printable date grids and activity lists wit
 
 Calendar readability update: month date boxes now show every activity title, time and cost, rather than counts alone. Year view uses dated activity lists per month for quick scanning and small-screen readability. Printed months use full-width grids containing activity details, and yearly printing starts each month on a separate page. The detailed activity table remains available below each printed grid. Verified using the parent login, including the sample picnic inside its November 27 date box and the yearly activity list. Small screens can scroll the spacious monthly grid sideways or use the yearly list.
 
-Staff can upload an existing yearly calendar PDF (up to 5 MB) in Calendar → School calendar PDFs. One file per year, initially draft; staff can share or hide it. Replacement resets sharing to draft. Parents at the same centre can download shared files to view/print; files are not public and other centres cannot retrieve them. Downloads use attachment disposition and private/no-store caching. Files are signature/EOF checked, not parsed or imported into activity entries; PDF content scanning is not implemented. Old replaced files remain on local disk but are no longer served. API tests cover invalid uploads, parent upload denial, draft privacy, cross-centre publication denial, downloads, hiding and replacement; staff form verified in browser.
+Staff can upload an existing yearly calendar PDF (up to 3 MB) in Calendar → School calendar PDFs. One file per year, initially draft; staff can share or hide it. Replacement resets sharing to draft. Parents at the same centre can download shared files to view/print; files are not public and other centres cannot retrieve them. Downloads use attachment disposition and private/no-store caching. Files are signature/EOF checked, not parsed or imported into activity entries; PDF content scanning is not implemented. Old replaced files remain on local disk but are no longer served. API tests cover invalid uploads, parent upload denial, draft privacy, cross-centre publication denial, downloads, hiding and replacement; staff form verified in browser.
 
 
 ## Email and phone notifications
@@ -141,4 +141,23 @@ Phone alerts are Web Push, not SMS/WhatsApp. Each device connects explicitly via
 
 Local sources reviewed: Oatle Kids (`work/kids-release`), company website/dashboard (`work/oatle-brand-assets`) and Creators (`work/oatle-creators`). Kids uses Vercel frontend, Supabase auth/database/functions and Brevo transactional email with an outbox. Company dashboard uses Next.js, Supabase auth, a separate Python/PostgreSQL backend, Brevo transactional email, Purelymail mailbox integration and Web Push. Creators uses Vercel, Prisma Postgres and Better Auth. These are source/configuration observations, not a fresh live audit of those deployments.
 
-For Crèche Connect, reuse the Vercel + separate Supabase project pattern for hosted database, authentication and private file storage. Reuse Brevo as a provider with this app's own delivery configuration; do not point this app at another app's child records or copy secrets into code. Demo notifications can use `oatle.technologies@gmail.com` as the test recipient. Sender identity must be one already verified in Brevo; a Gmail recipient is not automatically a verified sender. Database/auth/storage migration and a serverless-safe scheduled worker are still required before Vercel deployment; the local SQLite/filesystem and interval worker must not be shipped unchanged. No existing app resources were changed or cloud projects created during this audit.
+For Crèche Connect, reuse the Vercel + separate Supabase project pattern for hosted database, authentication and private file storage. Reuse Brevo as a provider with this app's own delivery configuration; do not point this app at another app's child records or copy secrets into code. Demo notifications can use `oatle.technologies@gmail.com` as the test recipient. Sender identity must be one already verified in Brevo; a Gmail recipient is not automatically a verified sender. The hosted adapter now uses separate Prisma Postgres, server-side sessions and durable upload records, with Vercel background tasks for notification processing. Local SQLite remains available for development. No existing app resources were changed or cloud projects created during this audit.
+
+
+## Hosted development demo — November 20, 2026
+
+- App: https://creche-connect-navy.vercel.app
+- Vercel project: `creche-connect` in `vinoliamoekwas-projects`.
+- Dedicated Prisma Postgres resource: `creche-connect-db`, explicitly provisioned on the **Free** plan in `fra1`. Supabase rejected a third free project; neither existing Supabase app was modified.
+- Node.js 24, Vercel API handler `api/index.mjs`, async database operations through `database.mjs`. Existing SQLite mode and local sample data are retained.
+- Sample data migrated once from local SQLite in a transaction, without sessions, push subscriptions or pending delivery jobs. `scripts/migrate-postgres.mjs` refuses an already-initialised target. Original local files/database were not deleted.
+- For the small demo, uploaded images and PDFs use a private PostgreSQL `uploaded_files` table. Existing access checks run before retrieval; no public bucket is introduced. This is durable but consumes database quota; larger-scale production uploads should move to object storage. PDF uploads are limited to 3 MB for Vercel's request size limit.
+- Production database credentials are provisioned by the integration. `APP_PUBLIC_URL` is the stable app address, secure cookies are used, and mutating requests require that origin. Push VAPID keys are unique to this app and stored as environment variables. No secrets are tracked in Git.
+- Notification work runs after relevant requests via Vercel `waitUntil`, with a PostgreSQL advisory lock to avoid concurrent workers. The Hobby-compatible daily cron at 06:00 UTC is a recovery trigger; retries otherwise advance with subsequent relevant requests. This free setup does not promise minute-level unattended retries. Email remains disabled until `BREVO_API_KEY`, a verified `BREVO_SENDER_EMAIL` and `EMAIL_DELIVERY_ENABLED=true` are configured.
+- The demo explicitly uses fictional sample accounts and does not yet support school onboarding, verified parent invitations, recovery or real-family production use. Push receipt on a physical phone and actual email delivery still require user-side testing/provider setup.
+
+Validation: all automated local privacy/workflow tests pass. Hosted read/write checks covered discovery, centre profile, parent/staff login, private messages, paid activities with linked announcements, draft/publication boundaries, report templates, notification settings and private durable PDF downloads. Disposable hosting-check records were removed after verification. Use `TEST_ORIGIN` with `scripts/hosted-smoke.mjs` for read-only workflow checks plus sample login/logout. `scripts/hosted-write-smoke.mjs` creates named disposable checks and removes only those IDs.
+
+Deploy updates with `vercel deploy --prod --scope vinoliamoekwas-projects --archive=tgz`; wait for Ready and verify the stable alias. Use a separate reviewed migration for future schema changes. Do not rerun the initial migration or one-time hosting-key setup against existing data/devices.
+
+Source repository: https://github.com/Oatle-co-Technologies/creche-connect (private). The README, migration instructions and deployment configuration are saved with the code; environment values, SQLite data and uploads are excluded.

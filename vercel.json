@@ -1,0 +1,1 @@
+{"version":2,"functions":{"api/index.mjs":{"maxDuration":60,"includeFiles":"public/**"}},"rewrites":[{"source":"/(.*)","destination":"/api/index"}],"crons":[{"path":"/api/notification-worker","schedule":"0 6 * * *"}]}

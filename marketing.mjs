@@ -60,8 +60,8 @@ export function validateMenu(value) {
   });
   return {days,note:text(value.note,1500)};
 }
-export function publicReviews(db,centre) {
-  const reviews=db.prepare("SELECT id,display_name,rating,body,sample,created FROM reviews WHERE centre=? AND status='approved' ORDER BY sample,updated DESC,id DESC").all(centre);
+export async function publicReviews(db,centre) {
+  const reviews=(await db.prepare("SELECT id,display_name,rating,body,sample,created FROM reviews WHERE centre=? AND status='approved' ORDER BY sample,updated DESC,id DESC").all(centre));
   const genuine=reviews.filter(r=>!r.sample);
   return {items:reviews,count:genuine.length,average:genuine.length?genuine.reduce((sum,r)=>sum+r.rating,0)/genuine.length:null};
 }

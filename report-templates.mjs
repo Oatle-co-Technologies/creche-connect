@@ -2,7 +2,7 @@ export const defaultReportFields = kind => kind === 'term'
   ? ['Social and emotional development','Language and communication','Physical development','Early thinking and numeracy','Creative play'].map((label,i)=>({id:'area-'+i,label,type:'choice',options:['Developing','Progressing well','Confident'],required:true})).concat([{id:'comments',label:'Teacher comments',type:'text',options:[],required:true}])
   : [{id:'highlights',label:'Highlights of the week',type:'text',options:[],required:true},{id:'notes',label:'Teacher notes',type:'text',options:[],required:false}];
 export function prepareReportTemplates(db){db.exec('CREATE TABLE IF NOT EXISTS report_templates(centre INTEGER NOT NULL,kind TEXT NOT NULL,fields TEXT NOT NULL,PRIMARY KEY(centre,kind))');}
-export function getReportFields(db,centre,kind){const row=db.prepare('SELECT fields FROM report_templates WHERE centre=? AND kind=?').get(centre,kind);return row?JSON.parse(row.fields):defaultReportFields(kind);}
+export async function getReportFields(db,centre,kind){const row=(await db.prepare('SELECT fields FROM report_templates WHERE centre=? AND kind=?').get(centre,kind));return row?JSON.parse(row.fields):defaultReportFields(kind);}
 export function validateReportFields(fields){
  if(!Array.isArray(fields)||fields.length<1||fields.length>30)throw Error('Use between 1 and 30 report fields.');
  const ids=new Set();
@@ -13,9 +13,9 @@ export function validateReportFields(fields){
   return {id:f.id,label:f.label.trim(),type:f.type,options:options.map(v=>v.trim()),required:f.required===true};
  });
 }
-export function createReportSnapshot(db,centre,kind,report){
+export async function createReportSnapshot(db,centre,kind,report){
  if(!report||typeof report.values!=='object'||!report.values||Array.isArray(report.values))throw Error('Complete the report fields.');
- const fields=getReportFields(db,centre,kind).map(field=>{
+ const fields=(await getReportFields(db,centre,kind)).map(field=>{
   const raw=report.values[field.id];const value=typeof raw==='string'?raw.trim():'';
   if(value.length>2000||(field.required&&!value))throw Error('Complete '+field.label+'.');
   if(value&&field.type==='number'&&!Number.isFinite(Number(value)))throw Error(field.label+' needs a number.');

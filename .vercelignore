@@ -1,0 +1,8 @@
+.git
+.env*
+data/
+tests/
+scripts/
+README.md
+DECISIONS.md
+node_modules/
