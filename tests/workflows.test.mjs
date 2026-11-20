@@ -86,6 +86,39 @@ otherStaffDb.exec("INSERT INTO users SELECT 4,'otherstaff@test.invalid',password
 const otherStaff=(await call('login',{email:'otherstaff@test.invalid',password:'LittleOaks-local-2026'})).cookie;
 assert.deepEqual((await call('reviews',null,otherStaff)).data.reviews,[]);
 assert.equal((await call(`reviews/${queued.id}/moderate`,{status:'hidden'},otherStaff)).status,404);
+// Centre-controlled report templates and immutable saved report snapshots.
+const fields=[{id:'literacy',label:'Literacy',type:'grade',options:['A','B','C'],required:true},{id:'counting',label:'Counting score',type:'number',options:[],required:true},{id:'comment',label:'Our notes',type:'text',options:[],required:false}];
+assert.equal((await call('report-template',{kind:'term',fields},parent)).status,403);
+assert.equal((await call('report-template',{kind:'term',fields:[fields[0],fields[0]]},staff)).status,400);
+assert.equal((await call('report-template',{kind:'term',fields},staff)).status,200);
+assert.equal((await call('workspace',null,otherStaff)).data.reportTemplates.term.length,6);
+assert.equal((await call('entries',{kind:'term',title:'Custom term report',child:1,report:{values:{literacy:'Z',counting:'1'}}},staff)).status,400);
+const customReport=await call('entries',{kind:'term',title:'Custom term report',child:1,report:{period:'Term 4, 2026',values:{literacy:'A',counting:'1',comment:'Lovely progress.'}}},staff);
+assert.equal(customReport.status,201);
+await call('report-template',{kind:'term',fields:[{...fields[0],label:'New label'}]},staff);
+const savedReport=(await call('workspace',null,staff)).data.entries.find(e=>e.id===customReport.data.id);
+assert.equal(JSON.parse(savedReport.body).fields[0].label,'Literacy');
+assert.equal(JSON.parse(savedReport.body).fields[1].value,'1');
+assert.ok(!(await call('workspace',null,parent)).data.entries.some(e=>e.id===customReport.data.id));
+await call(`entries/${customReport.data.id}/publish`,{},staff);
+assert.ok((await call('workspace',null,parent)).data.entries.some(e=>e.id===customReport.data.id));
+// Activities carry their fees and their linked announcements together.
+const eventBody={date:'2026-12-03',time:'09:30',location:'School',description:'End-of-year fun day',fee:{type:'paid',amount:65.5,basis:'per child'}};
+assert.equal((await call('entries',{kind:'event',title:'Invalid activity',body:JSON.stringify({...eventBody,date:'2026-02-30'})},staff)).status,400);
+assert.equal((await call('entries',{kind:'event',title:'Invalid fee',body:JSON.stringify({...eventBody,fee:{type:'paid',amount:-5}})},staff)).status,400);
+const activity=await call('entries',{kind:'event',title:'Fun day',body:JSON.stringify(eventBody),announce:true},staff);
+assert.equal(activity.status,201);
+let workspace=(await call('workspace',null,staff)).data;
+const linkedNotice=workspace.entries.find(e=>e.kind==='announcement'&&e.activity_id===activity.data.id);
+assert.ok(linkedNotice);assert.equal(linkedNotice.published,0);
+assert.equal((await call(`entries/${linkedNotice.id}/publish`,{},staff)).status,400);
+assert.equal((await call('entries',{kind:'announcement',title:'Wrong centre',body:'Notice',activity_id:activity.data.id},otherStaff)).status,400);
+assert.equal((await call(`entries/${activity.data.id}/publish`,{},staff)).status,200);
+workspace=(await call('workspace',null,parent)).data;
+assert.ok(workspace.entries.find(e=>e.id===linkedNotice.id&&e.activity_id===activity.data.id));
+assert.equal(JSON.parse(workspace.entries.find(e=>e.id===activity.data.id).body).fee.amount,65.5);
+assert.equal((await call('entries',{kind:'announcement',title:'General note',body:'No activity needed.'},staff)).status,201);
+
 
 
 assert.equal((await call('centre-profile',{...own,theme:'#223344',published:true},parent)).status,403);

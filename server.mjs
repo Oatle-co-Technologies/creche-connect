@@ -1,4 +1,6 @@
 import http from 'node:http';
+import {prepareActivities,normaliseActivity} from './activities.mjs';
+import {prepareReportTemplates,getReportFields,validateReportFields,createReportSnapshot} from './report-templates.mjs';
 import {prepareDesign,validateDesign,decodeImage,defaultDesign} from './website-design.mjs';
 import {prepareMarketing,validatePricing,validateMenu,publicReviews} from './marketing.mjs';
 import { searchGooglePlaces } from './google-places.mjs';
@@ -21,6 +23,8 @@ CREATE TABLE IF NOT EXISTS enquiries(id INTEGER PRIMARY KEY,centre INTEGER NOT N
 prepareCentres(db);
 prepareMarketing(db);
 prepareDesign(db);
+prepareReportTemplates(db);
+prepareActivities(db);
 if(!db.prepare('PRAGMA table_info(centres)').all().some(c=>c.name==='google_place_id'))db.exec("ALTER TABLE centres ADD COLUMN google_place_id TEXT NOT NULL DEFAULT ''");
 db.exec('CREATE TABLE IF NOT EXISTS google_usage(day TEXT PRIMARY KEY,requests INTEGER NOT NULL)');
 const placesKey=process.env.GOOGLE_MAPS_API_KEY||'';
@@ -176,20 +180,41 @@ const server=http.createServer(async(req,res)=>{
  if(route==='/api/workspace'&&req.method==='GET'){
  const children=user.role==='staff'?q('SELECT * FROM children WHERE centre=?',user.centre):q('SELECT * FROM children WHERE centre=? AND parent=?',user.centre,user.id);
  const entries=user.role==='staff'?q('SELECT * FROM entries WHERE centre=? ORDER BY id DESC',user.centre):q(`SELECT * FROM entries WHERE centre=? AND ((kind IN ('announcement','event') AND published=1) OR (kind='message' AND child IN (SELECT id FROM children WHERE parent=?)) OR (kind IN ('weekly','term') AND published=1 AND child IN (SELECT id FROM children WHERE parent=?))) ORDER BY id DESC`,user.centre,user.id,user.id);
- return send(res,200,{user,children,entries,centre:publicCentre(db.prepare(`SELECT ${publicColumns},published FROM centres WHERE id=?`).get(user.centre)),enquiries:user.role==='staff'?q('SELECT * FROM enquiries WHERE centre=? ORDER BY id DESC',user.centre):[]});}
+ for(const item of entries){if(item.kind==='announcement'){const link=db.prepare('SELECT event FROM activity_announcements WHERE announcement=?').get(item.id);if(link&&entries.some(e=>e.id===link.event))item.activity_id=link.event;}}
+ return send(res,200,{user,children,entries,reportTemplates:user.role==='staff'?{term:getReportFields(db,user.centre,'term'),weekly:getReportFields(db,user.centre,'weekly')}:null,centre:publicCentre(db.prepare(`SELECT ${publicColumns},published FROM centres WHERE id=?`).get(user.centre)),enquiries:user.role==='staff'?q('SELECT * FROM enquiries WHERE centre=? ORDER BY id DESC',user.centre):[]});}
+ if(route==='/api/report-template'&&req.method==='POST'){
+ if(user.role!=='staff')return send(res,403,{error:'Only staff can customise report templates.'});
+ const b=await body(req,50000);if(!['term','weekly'].includes(b.kind))return send(res,400,{error:'Choose weekly or term reports.'});
+ let fields;try{fields=validateReportFields(b.fields);}catch(error){return send(res,400,{error:error.message});}
+ db.prepare('INSERT INTO report_templates VALUES(?,?,?) ON CONFLICT(centre,kind) DO UPDATE SET fields=excluded.fields').run(user.centre,b.kind,JSON.stringify(fields));
+ return send(res,200,{ok:true,fields});
+ }
  if(route==='/api/entries'&&req.method==='POST'){
- const b=await body(req),kind=clean(b.kind,30),title=clean(b.title,150),text=clean(b.body),child=Number(b.child)||null;
+ const b=await body(req,100000),kind=clean(b.kind,30),title=clean(b.title,150),child=Number(b.child)||null;
+ let text=clean(b.body);
+ if(b.report!==undefined){if(!['term','weekly'].includes(kind)||user.role!=='staff')return send(res,403,{error:'Only staff can prepare reports.'});try{text=createReportSnapshot(db,user.centre,kind,b.report);}catch(error){return send(res,400,{error:error.message});}}
  if(!['announcement','event','message','weekly','term'].includes(kind)||!title||!text)return send(res,400,{error:'Complete the required fields.'});
  if(user.role!=='staff'&&kind!=='message')return send(res,403,{error:'Only staff can create this item.'});
  if(child&&!db.prepare('SELECT id FROM children WHERE id=? AND centre=?'+(user.role==='parent'?' AND parent=?':'')).get(...(user.role==='parent'?[child,user.centre,user.id]:[child,user.centre])))return send(res,403,{error:'Child access denied.'});
  if(['weekly','term','message'].includes(kind)&&!child)return send(res,400,{error:'Choose a child.'});
- if(kind==='event'){try{const e=JSON.parse(text);if(!/^\d{4}-\d{2}-\d{2}$/.test(e.date)||!/^\d{2}:\d{2}$/.test(e.time))throw Error();}catch{return send(res,400,{error:'Enter an event date and time.'});}}
+ if(kind==='event'){try{text=JSON.stringify(normaliseActivity(JSON.parse(text)));}catch(error){return send(res,400,{error:error.message||'Check the activity details.'});}}
+ let linkedActivity=null;
+ if(kind==='announcement'&&b.activity_id){linkedActivity=db.prepare("SELECT id,published FROM entries WHERE id=? AND centre=? AND kind='event'").get(Number(b.activity_id),user.centre);if(!linkedActivity)return send(res,400,{error:'Choose a calendar activity from your crèche.'});if(b.published===true&&!linkedActivity.published)return send(res,400,{error:'Publish the linked activity before sharing this announcement.'});}
  const published=kind==='message'?1:b.published===true?1:0;
  const result=db.prepare('INSERT INTO entries(centre,kind,title,body,child,author,published) VALUES(?,?,?,?,?,?,?)').run(user.centre,kind,title,text,child,user.id,published);
+ const entryId=Number(result.lastInsertRowid);
+ if(linkedActivity)db.prepare('INSERT INTO activity_announcements VALUES(?,?,0)').run(entryId,linkedActivity.id);
+ if(kind==='event'&&b.announce===true){
+ const announcement=db.prepare("INSERT INTO entries(centre,kind,title,body,author,published) VALUES(?,'announcement',?,?,?,?)").run(user.centre,title,JSON.parse(text).description||'See the linked calendar activity for details.',user.id,published);
+ db.prepare('INSERT INTO activity_announcements VALUES(?,?,1)').run(Number(announcement.lastInsertRowid),entryId);
+ }
  return send(res,201,{id:Number(result.lastInsertRowid)});}
  if(/^\/api\/entries\/\d+\/publish$/.test(route)&&req.method==='POST'){
  if(user.role!=='staff')return send(res,403,{error:'Only staff can publish.'});
- const result=db.prepare("UPDATE entries SET published=1 WHERE id=? AND centre=? AND kind IN ('weekly','term','announcement','event')").run(Number(route.split('/')[3]),user.centre);return send(res,result.changes?200:404,{ok:!!result.changes});}
+ const entryId=Number(route.split('/')[3]);
+ const linked=db.prepare('SELECT e.published FROM activity_announcements a JOIN entries e ON e.id=a.event WHERE a.announcement=? AND e.centre=?').get(entryId,user.centre);
+ if(linked&&!linked.published)return send(res,400,{error:'Publish the calendar activity before its announcement.'});
+ const result=db.prepare("UPDATE entries SET published=1 WHERE id=? AND centre=? AND kind IN ('weekly','term','announcement','event')").run(Number(route.split('/')[3]),user.centre);if(result.changes)db.prepare("UPDATE entries SET published=1 WHERE centre=? AND id IN (SELECT announcement FROM activity_announcements WHERE event=? AND generated=1)").run(user.centre,entryId);return send(res,result.changes?200:404,{ok:!!result.changes});}
  return send(res,404,{error:'Not found.'});}
  if(req.method!=='GET')return send(res,405,{error:'Method not allowed.'});
  if(/^\/uploads\/[a-f0-9]{32}\.(png|jpg|webp)$/.test(route)) {

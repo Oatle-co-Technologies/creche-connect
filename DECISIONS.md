@@ -17,3 +17,9 @@ No automatic external listings, competitor imports, paid ranking, real availabil
 ## External discovery
 
 The user approved a second discovery source for centres outside the app ecosystem. Google listings stay separate from our signed-up pages and link families to direct Google Maps contact/details. Optional live in-app results require Google Cloud setup; a free outbound area search link works immediately. Do not fabricate external businesses or present Google listings as enrolled centres. Preserve Google attribution and avoid storing provider content.
+
+## Reports and calendar — November 20, 2026
+
+Each centre controls its weekly and term report fields and grading choices. Saved reports keep their original fields and answers. Print previews support paper or PDF without exposing other children's reports.
+
+Activity announcements connect to a calendar event and display the same fee details. General notices need no event. An activity may be free, paid or awaiting confirmation; missing costs must not be represented as free. Monthly and yearly calendars are printable. Fee display does not initiate payments.
