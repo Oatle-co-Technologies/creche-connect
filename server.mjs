@@ -92,7 +92,7 @@ export const handler=async(req,res)=>{
  const day=new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Johannesburg'});
  const used=(await db.prepare('SELECT requests FROM google_usage WHERE day=?').get(day))?.requests||0;
  if(used>=placesDailyLimit)return send(res,200,{status:'daily_limit',places:[]});
- (await db.prepare('INSERT INTO google_usage VALUES(?,1) ON CONFLICT(day) DO UPDATE SET requests=requests+1').run(day));
+ (await db.prepare('INSERT INTO google_usage VALUES(?,1) ON CONFLICT(day) DO UPDATE SET requests=google_usage.requests+1').run(day));
  const linkedIds=new Set((await db.prepare("SELECT google_place_id FROM centres WHERE registered=1 AND published=1 AND google_place_id!=''").all()).map(c=>c.google_place_id));
  return send(res,200,await searchGooglePlaces(area,{key:placesKey,linkedIds}));
  }
