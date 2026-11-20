@@ -62,3 +62,21 @@ Only centres with `registered=1` and `published=1` appear in public search or pu
 Enquiries specify the selected public centre and appear only in that centre's staff inbox. Photographs are served only for published registered profiles (or the owning signed-in staff member). Image files are stored under ignored `data/uploads/`. Replaced images are not publicly accessible, but local file cleanup/retention still needs a production policy. The supplied illustration in `public/learning-space.svg` is an original sample placeholder, not a centre photograph.
 
 API tests cover public listing filters, hidden/unregistered exclusions, enquiry routing, profile ownership, invalid uploads, persistence and unpublished photo access, along with the existing private report workflow.
+
+## Google Maps discovery (optional)
+
+Discovery includes a separate external-search section. Its Google Maps link works without an API key or billing integration. In-app results remain inactive until the server is configured.
+
+To activate live in-app results:
+
+1. Enable Places API (New) in the selected Google Cloud project with billing/trial access.
+2. Create a dedicated key restricted to Places API (New); apply an appropriate server IP restriction for the deployment. Do not reuse a browser key or broaden another app's key.
+3. Copy `.env.example` to `.env` and enter the key locally as `GOOGLE_MAPS_API_KEY`. Never paste it into chat or commit it.
+4. Restart `npm run dev` so Node loads `.env`.
+5. Configure Google Cloud quotas and billing alerts as well as the application's daily request limit.
+
+Live searches are explicitly requested with “Show Google Maps listings here”. No requests are made while typing or simply viewing a search page. One request returns up to 10 matches; it does not guarantee every crèche or an exact suburb boundary. The server defaults to 100 attempts per South African calendar day and 15 per client per ten minutes. The local daily counter is persistent but is not a monetary budget, and it does not cover other uses of the Google Cloud project. Production requires provider-side quotas, distributed abuse controls and an appropriate billing decision.
+
+Google names and addresses are not imported into SQLite, logged or cached. Only request counters and staff-provided Place IDs are stored. Google listings have separate source labels, Google Maps attribution, supplied third-party attribution and direct contact/details links to Google Maps. Permanently closed entries and exact linked Place IDs are excluded. Add the centre's Google Place ID in its staff editor to suppress its duplicate external listing; automatic business matching and ownership verification are not implemented. No private workspace data is sent to Google.
+
+`google-places.mjs` uses Google's Text Search (New), requesting only the fields displayed. Tests use mocked responses; they do not consume Google usage. Real credential/billing verification is a separate step. The local `/privacy` and `/terms` pages describe this development behaviour and link to Google's policies; operator-specific production documents are still needed.

@@ -13,3 +13,7 @@ The implementation uses a small, dependency-free local Node/SQLite server to est
 The user clarified that families should be able to search crèches by area. Public discovery now includes only signed-up centres with published pages. Each centre gets a marketing-style public page, with its own hero photograph and theme colour controlled by its staff. This replaces the earlier assumption of no discovery directory. Private family and staff workspaces remain separate from public listings.
 
 No automatic external listings, competitor imports, paid ranking, real availability claims or public child information. Sample centres are clearly fictional. Production centre registration remains a subsequent step.
+
+## External discovery
+
+The user approved a second discovery source for centres outside the app ecosystem. Google listings stay separate from our signed-up pages and link families to direct Google Maps contact/details. Optional live in-app results require Google Cloud setup; a free outbound area search link works immediately. Do not fabricate external businesses or present Google listings as enrolled centres. Preserve Google attribution and avoid storing provider content.

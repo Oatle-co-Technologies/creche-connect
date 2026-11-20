@@ -32,8 +32,8 @@ assert.equal((await call('entries',{kind:'message',title:'Hello',body:'Thanks!',
 assert.equal((await call('entries',{kind:'message',title:'Hello',body:'Thanks!',child:1},parent,'https://foreign.invalid')).status,403);
 // Discovery never includes unregistered or unpublished centres.
 const fixture=new DatabaseSync(file);
-fixture.exec(`INSERT INTO centres SELECT 4,'unregistered',name,area,city,headline,introduction,about,ages,hours,address,email,phone,features,theme,hero_url,0,1 FROM centres WHERE id=1;
-INSERT INTO centres SELECT 5,'hidden',name,area,city,headline,introduction,about,ages,hours,address,email,phone,features,theme,hero_url,1,0 FROM centres WHERE id=1;`);fixture.close();
+fixture.exec(`INSERT INTO centres SELECT 4,'unregistered',name,area,city,headline,introduction,about,ages,hours,address,email,phone,features,theme,hero_url,0,1,'' FROM centres WHERE id=1;
+INSERT INTO centres SELECT 5,'hidden',name,area,city,headline,introduction,about,ages,hours,address,email,phone,features,theme,hero_url,1,0,'' FROM centres WHERE id=1;`);fixture.close();
 assert.equal((await call('centres?area=pretoria')).data.centres.length,3);
 assert.deepEqual((await call('centres?area=garsfontein')).data.centres.map(c=>c.slug),['sunbird-house']);
 assert.equal((await call('centres?area=Unknown')).data.centres.length,0);

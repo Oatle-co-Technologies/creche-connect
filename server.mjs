@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { searchGooglePlaces } from './google-places.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -16,6 +17,11 @@ CREATE TABLE IF NOT EXISTS children(id INTEGER PRIMARY KEY,name TEXT NOT NULL, c
 CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY,centre INTEGER NOT NULL,kind TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,child INTEGER REFERENCES children(id),author INTEGER REFERENCES users(id),published INTEGER NOT NULL DEFAULT 0,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS enquiries(id INTEGER PRIMARY KEY,centre INTEGER NOT NULL,name TEXT NOT NULL,email TEXT NOT NULL,body TEXT NOT NULL,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);`);
 prepareCentres(db);
+if(!db.prepare('PRAGMA table_info(centres)').all().some(c=>c.name==='google_place_id'))db.exec("ALTER TABLE centres ADD COLUMN google_place_id TEXT NOT NULL DEFAULT ''");
+db.exec('CREATE TABLE IF NOT EXISTS google_usage(day TEXT PRIMARY KEY,requests INTEGER NOT NULL)');
+const placesKey=process.env.GOOGLE_MAPS_API_KEY||'';
+const configuredLimit=Number(process.env.GOOGLE_PLACES_DAILY_LIMIT||100);
+const placesDailyLimit=Number.isInteger(configuredLimit)&&configuredLimit>0?configuredLimit:100;
 const uploadDir=path.join(path.dirname(process.env.DB_PATH||path.join(here,'data/app.sqlite')),'uploads');
 mkdirSync(uploadDir,{recursive:true});
 const hash=p=>{const salt=randomBytes(16).toString('hex');return salt+':'+scryptSync(p,salt,64).toString('hex');};
@@ -50,6 +56,18 @@ const server=http.createServer(async(req,res)=>{
  const list=db.prepare(`SELECT ${publicColumns} FROM centres WHERE registered=1 AND published=1 AND (area LIKE ? ESCAPE '\\' OR city LIKE ? ESCAPE '\\') ORDER BY name`).all(term,term);
  return send(res,200,{centres:list.map(publicCentre)});
  }
+ if(route==='/api/google-search'&&req.method==='POST') {
+ const b=await body(req),area=clean(b.area,101);
+ if(area.length<2||area.length>100)return send(res,400,{error:'Enter an area or city with 2–100 characters.'});
+ if(!placesKey)return send(res,200,{status:'not_configured',places:[]});
+ if(limited('google:'+req.socket.remoteAddress,15))return send(res,429,{status:'busy',places:[]});
+ const day=new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Johannesburg'});
+ const used=db.prepare('SELECT requests FROM google_usage WHERE day=?').get(day)?.requests||0;
+ if(used>=placesDailyLimit)return send(res,200,{status:'daily_limit',places:[]});
+ db.prepare('INSERT INTO google_usage VALUES(?,1) ON CONFLICT(day) DO UPDATE SET requests=requests+1').run(day);
+ const linkedIds=new Set(db.prepare("SELECT google_place_id FROM centres WHERE registered=1 AND published=1 AND google_place_id!=''").all().map(c=>c.google_place_id));
+ return send(res,200,await searchGooglePlaces(area,{key:placesKey,linkedIds}));
+ }
  if(route==='/api/areas'&&req.method==='GET')return send(res,200,{areas:db.prepare('SELECT DISTINCT area,city FROM centres WHERE registered=1 AND published=1 ORDER BY area').all()});
  if(/^\/api\/centres\/[a-z0-9-]+$/.test(route)&&req.method==='GET') {
  const centre=db.prepare(`SELECT ${publicColumns} FROM centres WHERE slug=? AND registered=1 AND published=1`).get(route.split('/')[3]);
@@ -74,7 +92,7 @@ const server=http.createServer(async(req,res)=>{
  if(!user)return send(res,401,{error:'Please sign in.'});
  if(route==='/api/centre-profile'&&req.method==='GET') {
  if(user.role!=='staff')return send(res,403,{error:'Only staff can manage the public page.'});
- const centre=db.prepare(`SELECT ${publicColumns},published FROM centres WHERE id=? AND registered=1`).get(user.centre);
+ const centre=db.prepare(`SELECT ${publicColumns},published,google_place_id FROM centres WHERE id=? AND registered=1`).get(user.centre);
  return send(res,centre?200:404,centre?{centre:publicCentre(centre)}:{error:'Centre not found.'});
  }
  if(route==='/api/centre-profile'&&req.method==='POST') {
@@ -84,7 +102,7 @@ const server=http.createServer(async(req,res)=>{
  if(values.slice(0,10).some(v=>!v)||!/^\S+@\S+\.\S+$/.test(b.email)||!/^#[0-9a-f]{6}$/i.test(b.theme))return send(res,400,{error:'Complete the required details and choose a theme colour.'});
  const features=Array.isArray(b.features)?b.features.map(v=>clean(v,80)).filter(Boolean).slice(0,8):[];
  if(!features.length)return send(res,400,{error:'Add at least one learning highlight.'});
- const result=db.prepare(`UPDATE centres SET ${fields.map(f=>f+'=?').join(',')},features=?,theme=?,published=? WHERE id=? AND registered=1`).run(...values,JSON.stringify(features),b.theme,b.published===true?1:0,user.centre);
+ const result=db.prepare(`UPDATE centres SET ${fields.map(f=>f+'=?').join(',')},features=?,theme=?,published=?,google_place_id=? WHERE id=? AND registered=1`).run(...values,JSON.stringify(features),b.theme,b.published===true?1:0,clean(b.google_place_id,250),user.centre);
  return send(res,result.changes?200:404,{ok:!!result.changes});
  }
  if(route==='/api/centre-hero'&&req.method==='POST') {
@@ -130,7 +148,7 @@ const server=http.createServer(async(req,res)=>{
  res.setHeader('Content-Type',filename.endsWith('.jpg')?'image/jpeg':filename.endsWith('.png')?'image/png':'image/webp');res.setHeader('Cache-Control','no-cache');return res.end(readFileSync(full));
  }
  const appRoute=route==='/'||route==='/discover'||route==='/login'||/^\/centres\/[a-z0-9-]+$/.test(route)||/^\/workspace(?:\/[a-z-]+)?$/.test(route);
- const files={'/app.js':'app.js','/styles.css':'styles.css','/learning-space.svg':'learning-space.svg'};
+ const files={'/privacy':'privacy.html','/terms':'terms.html','/app.js':'app.js','/styles.css':'styles.css','/learning-space.svg':'learning-space.svg'};
  if(appRoute)files[route]='index.html';
  if(!files[route])return send(res,404,{error:'Not found.'});
  res.setHeader('Content-Type',route.endsWith('.js')?'text/javascript':route.endsWith('.css')?'text/css':route.endsWith('.svg')?'image/svg+xml':'text/html');res.setHeader('Cache-Control','no-cache');res.end(readFileSync(path.join(here,'public',files[route])));
