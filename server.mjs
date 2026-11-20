@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {prepareDesign,validateDesign,decodeImage,defaultDesign} from './website-design.mjs';
 import {prepareMarketing,validatePricing,validateMenu,publicReviews} from './marketing.mjs';
 import { searchGooglePlaces } from './google-places.mjs';
 import { DatabaseSync } from 'node:sqlite';
@@ -19,6 +20,7 @@ CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY,centre INTEGER NOT NUL
 CREATE TABLE IF NOT EXISTS enquiries(id INTEGER PRIMARY KEY,centre INTEGER NOT NULL,name TEXT NOT NULL,email TEXT NOT NULL,body TEXT NOT NULL,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);`);
 prepareCentres(db);
 prepareMarketing(db);
+prepareDesign(db);
 if(!db.prepare('PRAGMA table_info(centres)').all().some(c=>c.name==='google_place_id'))db.exec("ALTER TABLE centres ADD COLUMN google_place_id TEXT NOT NULL DEFAULT ''");
 db.exec('CREATE TABLE IF NOT EXISTS google_usage(day TEXT PRIMARY KEY,requests INTEGER NOT NULL)');
 const placesKey=process.env.GOOGLE_MAPS_API_KEY||'';
@@ -104,6 +106,8 @@ const server=http.createServer(async(req,res)=>{
  if(values.slice(0,10).some(v=>!v)||!/^\S+@\S+\.\S+$/.test(b.email)||!/^#[0-9a-f]{6}$/i.test(b.theme))return send(res,400,{error:'Complete the required details and choose a theme colour.'});
  const features=Array.isArray(b.features)?b.features.map(v=>clean(v,80)).filter(Boolean).slice(0,8):[];
  if(!features.length)return send(res,400,{error:'Add at least one learning highlight.'});
+ let websiteDesign;
+ if(b.website_design!==undefined){try{websiteDesign=validateDesign(b.website_design);}catch(error){return send(res,400,{error:error.message});}}
  let marketing;
  if(b.marketing!==undefined){
   if(!b.marketing||!Array.isArray(b.marketing.routine)||!Array.isArray(b.marketing.faqs)||b.marketing.routine.length>6||b.marketing.faqs.length>8)return send(res,400,{error:'Use up to six daily rhythm items and eight questions.'});
@@ -117,6 +121,7 @@ const server=http.createServer(async(req,res)=>{
   marketing=JSON.stringify({routine,faqs,pricing,menu});
  }
  const result=db.prepare(`UPDATE centres SET ${fields.map(f=>f+'=?').join(',')},features=?,theme=?,published=?,google_place_id=? WHERE id=? AND registered=1`).run(...values,JSON.stringify(features),b.theme,b.published===true?1:0,clean(b.google_place_id,250),user.centre);
+ if(result.changes&&websiteDesign)db.prepare("INSERT INTO centre_design(centre_id,settings) VALUES(?,?) ON CONFLICT(centre_id) DO UPDATE SET settings=excluded.settings").run(user.centre,JSON.stringify(websiteDesign));
  if(result.changes&&marketing!==undefined)db.prepare('INSERT INTO centre_marketing VALUES(?,?) ON CONFLICT(centre_id) DO UPDATE SET content=excluded.content').run(user.centre,marketing);
  return send(res,result.changes?200:404,{ok:!!result.changes});
  }
@@ -126,15 +131,27 @@ const server=http.createServer(async(req,res)=>{
  if(!centre)return send(res,404,{error:'Centre not found.'});
  const b=await body(req,4500000);
  if(b.remove===true){db.prepare("UPDATE centres SET hero_url='' WHERE id=?").run(user.centre);return send(res,200,{hero_url:''});}
- const match=typeof b.image==='string'&&b.image.match(/^data:image\/(png|jpeg|webp);base64,([a-zA-Z0-9+/=]+)$/);
- if(!match)return send(res,400,{error:'Choose a PNG, JPEG or WebP image.'});
- const bytes=Buffer.from(match[2],'base64'),type=match[1];
- const valid=(type==='png'&&bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))||(type==='jpeg'&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255)||(type==='webp'&&bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WEBP');
- if(!valid||!bytes.length||bytes.length>3000000)return send(res,400,{error:'Use a valid image smaller than 3 MB.'});
- const filename=randomBytes(16).toString('hex')+'.'+(type==='jpeg'?'jpg':type);
+ let image;try{image=decodeImage(b.image);}catch(error){return send(res,400,{error:error.message});}
+ const bytes=image.bytes,filename=randomBytes(16).toString('hex')+'.'+image.extension;
  writeFileSync(path.join(uploadDir,filename),bytes);
  const hero='/uploads/'+filename;db.prepare('UPDATE centres SET hero_url=? WHERE id=?').run(hero,user.centre);
  return send(res,200,{hero_url:hero});
+ }
+ if(route==='/api/centre-gallery'&&req.method==='POST'){
+ if(user.role!=='staff')return send(res,403,{error:'Only staff can change website photographs.'});
+ if(!db.prepare('SELECT id FROM centres WHERE id=? AND registered=1').get(user.centre))return send(res,404,{error:'Centre not found.'});
+ const b=await body(req,4500000);
+ const existing=db.prepare('SELECT gallery FROM centre_design WHERE centre_id=?').get(user.centre);
+ let gallery=existing?JSON.parse(existing.gallery):[];
+ if(b.remove){if(typeof b.remove!=='string'||!gallery.includes(b.remove))return send(res,404,{error:'Photograph not found.'});gallery=gallery.filter(url=>url!==b.remove);}
+ else{
+ if(gallery.length>=4)return send(res,400,{error:'Use up to four extra website photographs.'});
+ let image;try{image=decodeImage(b.image);}catch(error){return send(res,400,{error:error.message});}
+ const filename=randomBytes(16).toString('hex')+'.'+image.extension;
+ writeFileSync(path.join(uploadDir,filename),image.bytes);gallery.push('/uploads/'+filename);
+ }
+ db.prepare('INSERT INTO centre_design(centre_id,settings,gallery) VALUES(?,?,?) ON CONFLICT(centre_id) DO UPDATE SET gallery=excluded.gallery').run(user.centre,JSON.stringify(defaultDesign),JSON.stringify(gallery));
+ return send(res,200,{gallery});
  }
  if(route==='/api/reviews'&&req.method==='GET'){
  if(user.role!=='staff')return send(res,403,{error:'Only staff can moderate reviews.'});
@@ -178,7 +195,8 @@ const server=http.createServer(async(req,res)=>{
  if(/^\/uploads\/[a-f0-9]{32}\.(png|jpg|webp)$/.test(route)) {
  const filename=route.slice('/uploads/'.length),full=path.join(uploadDir,filename);
  // Only the current hero of a published, registered centre is public.
- if(!db.prepare('SELECT id FROM centres WHERE hero_url=? AND registered=1 AND published=1').get(route)&&!(user?.role==='staff'&&db.prepare('SELECT id FROM centres WHERE hero_url=? AND id=?').get(route,user.centre)))return send(res,404,{error:'Image unavailable.'});
+ const visibleImage=db.prepare(`SELECT c.id FROM centres c LEFT JOIN centre_design d ON d.centre_id=c.id WHERE (c.hero_url=? OR EXISTS (SELECT 1 FROM json_each(COALESCE(d.gallery,'[]')) WHERE value=?)) AND ((c.registered=1 AND c.published=1) OR c.id=?)`).get(route,route,user?.role==='staff'?user.centre:-1);
+ if(!visibleImage)return send(res,404,{error:'Image unavailable.'});
  if(!existsSync(full))return send(res,404,{error:'Image unavailable.'});
  res.setHeader('Content-Type',filename.endsWith('.jpg')?'image/jpeg':filename.endsWith('.png')?'image/png':'image/webp');res.setHeader('Cache-Control','no-cache');return res.end(readFileSync(full));
  }

@@ -46,7 +46,7 @@ export function prepareCentres(db) {
     ]
   }));
 }
-export const publicColumns = `id,slug,name,area,city,headline,introduction,about,ages,hours,address,email,phone,features,theme,hero_url,(SELECT content FROM centre_marketing WHERE centre_id=centres.id) AS marketing`;
+export const publicColumns = `id,slug,name,area,city,headline,introduction,about,ages,hours,address,email,phone,features,theme,hero_url,(SELECT content FROM centre_marketing WHERE centre_id=centres.id) AS marketing,(SELECT json_object('settings',json(settings),'gallery',json(gallery)) FROM centre_design WHERE centre_id=centres.id) AS design`;
 export function publicCentre(row) {
-  return row ? {...row,features:JSON.parse(row.features),marketing:row.marketing?JSON.parse(row.marketing):{routine:[],faqs:[]}} : null;
+  return row ? {...row,design:row.design?JSON.parse(row.design):{settings:{template:'garden',font:'serif',background:'#fbfaf4',hero:'split'},gallery:[]},features:JSON.parse(row.features),marketing:row.marketing?JSON.parse(row.marketing):{routine:[],faqs:[]}} : null;
 }
