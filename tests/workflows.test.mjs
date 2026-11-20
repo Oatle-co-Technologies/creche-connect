@@ -179,5 +179,14 @@ assert.equal((await call('workspace',null,parent)).data.schoolCalendars.length,0
 await call(`school-calendars/${document.id}/publish`,{},staff);
 await call('school-calendars',{year:2027,title:'Replacement',pdf},staff);
 assert.equal((await call('workspace',null,parent)).data.schoolCalendars.length,0);
+assert.equal((await call('notifications')).status,401);
+assert.equal((await call('notifications',{email:true,push:true},parent)).status,200);
+assert.equal((await call('notifications',null,parent)).data.email,1);
+assert.equal((await call('notifications',null,staff)).data.email,0);
+assert.equal((await call('notifications',{email:'yes',push:true},parent)).status,400);
+assert.equal((await call('push-subscription',{subscription:{endpoint:'http://127.0.0.1'}},parent)).status,409);
+const alertMessage=await call('entries',{kind:'message',child:1,title:'Private note',body:'Private contents'},staff);
+assert.equal(alertMessage.status,201);
+const alertDb=new DatabaseSync(file);assert.equal(alertDb.prepare('SELECT COUNT(*) n FROM notification_jobs WHERE entry_id=? AND user_id=2').get(alertMessage.data.id).n,2);alertDb.close();
 await call('logout',{},parent);assert.equal((await call('workspace',null,parent)).status,401);
 }finally{await stop();rmSync(folder,{recursive:true,force:true});}});

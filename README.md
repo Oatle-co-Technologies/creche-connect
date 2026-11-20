@@ -4,7 +4,7 @@ A separate project from Creators, Oatle Kids and the company dashboard. The Litt
 
 ## Run in VS Code
 
-Node.js 24 or newer is required. No dependencies or installation needed.
+Node.js 24 or newer is required. Run `npm install` once to install the Web Push delivery library.
 
 ```
 npm run dev
@@ -34,7 +34,7 @@ These accounts are explicitly for development, not production.
 
 ## Scope and next steps
 
-This is a locally running foundation. Do not expose this development server publicly or enter real child information yet. It binds to loopback and seeds development credentials. It is not deployed, connected to a GitHub remote, or installable as a PWA yet.
+This is a locally running foundation. Do not expose this development server publicly or enter real child information yet. It binds to loopback and seeds development credentials. It is not deployed or connected to a GitHub remote. A web app manifest and push-only service worker are included; phone installation and delivery require a public HTTPS deployment.
 
 Next: centre onboarding, staff/parent invitations, account recovery, configurable report templates, report editing and review, family links with multiple guardians, production database/hosting, backups, consent/retention processes, notification delivery, PWA installation and cross-device verification. Choose the production identity and storage setup before enrolling real families. Public enquiries are currently for the seeded centre only; the database keeps centre boundaries for private records.
 
@@ -44,7 +44,7 @@ Next: centre onboarding, staff/parent invitations, account recovery, configurabl
 - `public/` — responsive frontend with no build step.
 - `tests/` — API workflow and access-control tests.
 
-The server stores UTC timestamps. Event dates and times currently represent the centre's South African local time. No email, push or calendar invitations are sent.
+The server stores UTC timestamps. Event dates and times currently represent the centre's South African local time. External email and push delivery are disabled until notification provider settings and a live HTTPS address are configured. No calendar invitations are sent.
 
 ## Public discovery and centre marketing pages
 
@@ -124,3 +124,14 @@ Monthly and yearly calendars include printable date grids and activity lists wit
 Calendar readability update: month date boxes now show every activity title, time and cost, rather than counts alone. Year view uses dated activity lists per month for quick scanning and small-screen readability. Printed months use full-width grids containing activity details, and yearly printing starts each month on a separate page. The detailed activity table remains available below each printed grid. Verified using the parent login, including the sample picnic inside its November 27 date box and the yearly activity list. Small screens can scroll the spacious monthly grid sideways or use the yearly list.
 
 Staff can upload an existing yearly calendar PDF (up to 5 MB) in Calendar → School calendar PDFs. One file per year, initially draft; staff can share or hide it. Replacement resets sharing to draft. Parents at the same centre can download shared files to view/print; files are not public and other centres cannot retrieve them. Downloads use attachment disposition and private/no-store caching. Files are signature/EOF checked, not parsed or imported into activity entries; PDF content scanning is not implemented. Old replaced files remain on local disk but are no longer served. API tests cover invalid uploads, parent upload denial, draft privacy, cross-centre publication denial, downloads, hiding and replacement; staff form verified in browser.
+
+
+## Email and phone notifications
+
+Notifications settings are available to parents and staff. Each channel is off by default and opt-in. Published school announcements fan out once to enrolled parents of that centre. Private messages alert the child’s linked parent or that centre’s staff, excluding the sender. Drafts never alert. Generated activity announcements follow the same publish trigger. Recipients and preferences are checked again at delivery; alerts contain generic text and a sign-in link, never private message bodies, subjects or child names. Repeated publish actions do not create duplicate jobs.
+
+SQLite delivery jobs survive restarts, run every 30 seconds, retry up to five times with backoff and expire after 24 hours. Email uses Resend with an idempotency key. Push uses `web-push`, removes expired device endpoints, and restricts subscription endpoints to supported Apple/Google/Mozilla push services. Jobs can be pending, sent (provider accepted), cancelled, skipped (fictional .test/.invalid email), expired or failed. Multi-device push can repeat on devices that already succeeded when another device fails; there are no delivery/read guarantees or provider bounce webhooks yet. Workers currently assume one server process.
+
+Configure server-only values in ignored `.env` using `.env.example`: `APP_PUBLIC_URL` (live HTTPS), `RESEND_API_KEY`, `NOTIFICATION_FROM` (verified sender), `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (contact mailto URL). Do not paste keys in chat or Git. No live delivery configuration was added and no external email/push was sent during development. A sender account/domain and hosting must be chosen before live testing. Email addresses come from the account sign-in; production must verify ownership of those addresses before enabling alerts.
+
+Phone alerts are Web Push, not SMS/WhatsApp. Each device connects explicitly via the Notifications page, and the browser asks permission only from that action. iPhone/iPad users need a supported iOS version and must install from Safari to the Home Screen before subscribing. Signing out disconnects the current browser endpoint. The service worker does not cache any pages, reports or messages. The manifest includes simple school placeholder icons; this is not final branding. Physical-device push and actual email delivery remain unverified until deployment and sender configuration. Unit tests use fake transports and integration tests cover notification preference isolation and message enqueue triggers.

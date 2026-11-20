@@ -1,3 +1,4 @@
+import {prepareNotifications,notificationSettings,enqueueEntry,validSubscription,deliverNotifications} from './notifications.mjs';
 import http from 'node:http';
 import {prepareActivities,normaliseActivity} from './activities.mjs';
 import {prepareReportTemplates,getReportFields,validateReportFields,createReportSnapshot} from './report-templates.mjs';
@@ -25,6 +26,7 @@ prepareMarketing(db);
 prepareDesign(db);
 prepareReportTemplates(db);
 prepareActivities(db);
+prepareNotifications(db);
 db.exec(`CREATE TABLE IF NOT EXISTS school_calendars(id INTEGER PRIMARY KEY,centre INTEGER NOT NULL,year INTEGER NOT NULL,title TEXT NOT NULL,filename TEXT NOT NULL,published INTEGER NOT NULL DEFAULT 0,UNIQUE(centre,year));`);
 if(!db.prepare('PRAGMA table_info(centres)').all().some(c=>c.name==='google_place_id'))db.exec("ALTER TABLE centres ADD COLUMN google_place_id TEXT NOT NULL DEFAULT ''");
 db.exec('CREATE TABLE IF NOT EXISTS google_usage(day TEXT PRIMARY KEY,requests INTEGER NOT NULL)');
@@ -99,6 +101,17 @@ const server=http.createServer(async(req,res)=>{
  db.prepare('INSERT INTO enquiries(centre,name,email,body) VALUES(?,?,?,?)').run(centreId,name,email,text);return send(res,201,{ok:true});}
  if(route.startsWith('/api/')){
  if(!user)return send(res,401,{error:'Please sign in.'});
+ if(route==='/api/notifications'&&req.method==='GET')return send(res,200,notificationSettings(db,user));
+ if(route==='/api/notifications'&&req.method==='POST'){
+ const b=await body(req);if(typeof b.email!=='boolean'||typeof b.push!=='boolean')return send(res,400,{error:'Choose your notification preferences.'});
+ db.prepare('INSERT INTO notification_preferences VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET email=excluded.email,push=excluded.push').run(user.id,b.email?1:0,b.push?1:0);
+ return send(res,200,notificationSettings(db,user));}
+ if(route==='/api/push-subscription'&&req.method==='POST'){
+ const b=await body(req);if(b.remove){db.prepare('DELETE FROM push_subscriptions WHERE endpoint=? AND user_id=?').run(String(b.endpoint),user.id);return send(res,200,{ok:true});}
+ if(!notificationSettings(db,user).pushReady)return send(res,409,{error:'Phone notifications need the live website and push configuration first.'});
+ if(!validSubscription(b.subscription))return send(res,400,{error:'Invalid notification subscription.'});
+ const owner=db.prepare('SELECT user_id FROM push_subscriptions WHERE endpoint=?').get(b.subscription.endpoint);if(owner&&owner.user_id!==user.id)return send(res,409,{error:'Disconnect notifications from the previous account first.'});
+ db.prepare('INSERT INTO push_subscriptions VALUES(?,?,?) ON CONFLICT(endpoint) DO UPDATE SET subscription=excluded.subscription').run(b.subscription.endpoint,user.id,JSON.stringify(b.subscription));return send(res,200,{ok:true});}
  if(route==='/api/centre-profile'&&req.method==='GET') {
  if(user.role!=='staff')return send(res,403,{error:'Only staff can manage the public page.'});
  const centre=db.prepare(`SELECT ${publicColumns},published,google_place_id FROM centres WHERE id=? AND registered=1`).get(user.centre);
@@ -230,13 +243,16 @@ const server=http.createServer(async(req,res)=>{
  const announcement=db.prepare("INSERT INTO entries(centre,kind,title,body,author,published) VALUES(?,'announcement',?,?,?,?)").run(user.centre,title,JSON.parse(text).description||'See the linked calendar activity for details.',user.id,published);
  db.prepare('INSERT INTO activity_announcements VALUES(?,?,1)').run(Number(announcement.lastInsertRowid),entryId);
  }
+ enqueueEntry(db,entryId);
+ if(kind==='event')for(const linked of q('SELECT announcement FROM activity_announcements WHERE event=?',entryId))enqueueEntry(db,linked.announcement);
  return send(res,201,{id:Number(result.lastInsertRowid)});}
  if(/^\/api\/entries\/\d+\/publish$/.test(route)&&req.method==='POST'){
  if(user.role!=='staff')return send(res,403,{error:'Only staff can publish.'});
  const entryId=Number(route.split('/')[3]);
  const linked=db.prepare('SELECT e.published FROM activity_announcements a JOIN entries e ON e.id=a.event WHERE a.announcement=? AND e.centre=?').get(entryId,user.centre);
  if(linked&&!linked.published)return send(res,400,{error:'Publish the calendar activity before its announcement.'});
- const result=db.prepare("UPDATE entries SET published=1 WHERE id=? AND centre=? AND kind IN ('weekly','term','announcement','event')").run(Number(route.split('/')[3]),user.centre);if(result.changes)db.prepare("UPDATE entries SET published=1 WHERE centre=? AND id IN (SELECT announcement FROM activity_announcements WHERE event=? AND generated=1)").run(user.centre,entryId);return send(res,result.changes?200:404,{ok:!!result.changes});}
+ const result=db.prepare("UPDATE entries SET published=1 WHERE id=? AND centre=? AND kind IN ('weekly','term','announcement','event')").run(Number(route.split('/')[3]),user.centre);if(result.changes)db.prepare("UPDATE entries SET published=1 WHERE centre=? AND id IN (SELECT announcement FROM activity_announcements WHERE event=? AND generated=1)").run(user.centre,entryId);if(result.changes){enqueueEntry(db,entryId);for(const linked of q('SELECT announcement FROM activity_announcements WHERE event=? AND generated=1',entryId))enqueueEntry(db,linked.announcement);}
+ return send(res,result.changes?200:404,{ok:!!result.changes});}
  return send(res,404,{error:'Not found.'});}
  if(req.method!=='GET')return send(res,405,{error:'Method not allowed.'});
  if(/^\/uploads\/[a-f0-9]{32}\.(png|jpg|webp)$/.test(route)) {
@@ -248,10 +264,12 @@ const server=http.createServer(async(req,res)=>{
  res.setHeader('Content-Type',filename.endsWith('.jpg')?'image/jpeg':filename.endsWith('.png')?'image/png':'image/webp');res.setHeader('Cache-Control','no-cache');return res.end(readFileSync(full));
  }
  const appRoute=route==='/'||route==='/discover'||route==='/login'||/^\/centres\/[a-z0-9-]+$/.test(route)||/^\/workspace(?:\/[a-z-]+)?$/.test(route);
- const files={'/privacy':'privacy.html','/terms':'terms.html','/app.js':'app.js','/styles.css':'styles.css','/learning-space.svg':'learning-space.svg'};
+ const files={'/privacy':'privacy.html','/terms':'terms.html','/app.js':'app.js','/sw.js':'sw.js','/manifest.webmanifest':'manifest.webmanifest','/app-icon-192.png':'app-icon-192.png','/app-icon-512.png':'app-icon-512.png','/styles.css':'styles.css','/learning-space.svg':'learning-space.svg'};
  if(appRoute)files[route]='index.html';
  if(!files[route])return send(res,404,{error:'Not found.'});
- res.setHeader('Content-Type',route.endsWith('.js')?'text/javascript':route.endsWith('.css')?'text/css':route.endsWith('.svg')?'image/svg+xml':'text/html');res.setHeader('Cache-Control','no-cache');res.end(readFileSync(path.join(here,'public',files[route])));
+ res.setHeader('Content-Type',route.endsWith('.png')?'image/png':route.endsWith('.webmanifest')?'application/manifest+json':route.endsWith('.js')?'text/javascript':route.endsWith('.css')?'text/css':route.endsWith('.svg')?'image/svg+xml':'text/html');res.setHeader('Cache-Control','no-cache');res.end(readFileSync(path.join(here,'public',files[route])));
  }catch(e){console.error(e.message);send(res,400,{error:'The request could not be processed.'});}
 });
 server.listen(port,host,()=>console.log(`Crèche Connect local development: http://${host}:${port}`));
+
+let delivering=false;const notificationTimer=setInterval(async()=>{if(delivering)return;delivering=true;try{await deliverNotifications(db);}catch{console.error('Notification processing failed.');}finally{delivering=false;}},30000);notificationTimer.unref();
