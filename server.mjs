@@ -1,3 +1,4 @@
+import {clientAddress} from './request-context.mjs';
 import {preparePickups,pickupWorkspace,createPickup,changePickup,approveCollector,revokeCollector,issuePickupCode,inspectPickupCode} from './pickups.mjs';
 import {waitUntil} from '@vercel/functions';
 import {postgresDatabase} from './database.mjs';
@@ -87,7 +88,7 @@ export const handler=async(req,res)=>{
  const b=await body(req),area=clean(b.area,101);
  if(area.length<2||area.length>100)return send(res,400,{error:'Enter an area or city with 2–100 characters.'});
  if(!placesKey)return send(res,200,{status:'not_configured',places:[]});
- if(limited('google:'+req.socket.remoteAddress,15))return send(res,429,{status:'busy',places:[]});
+ if(limited('google:'+clientAddress(req),15))return send(res,429,{status:'busy',places:[]});
  const day=new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Johannesburg'});
  const used=(await db.prepare('SELECT requests FROM google_usage WHERE day=?').get(day))?.requests||0;
  if(used>=placesDailyLimit)return send(res,200,{status:'daily_limit',places:[]});
@@ -104,7 +105,7 @@ export const handler=async(req,res)=>{
  if(route==='/api/demo-login'&&req.method==='POST'){
  if(!demoEnabled)return send(res,404,{error:'Demo switching is not enabled.'});
  if(user&&!isDemoUser(user))return send(res,403,{error:'Sign out of your personal account before opening a demo.'});
- if(limited('demo-login:'+req.socket.remoteAddress,60))return send(res,429,{error:'Please wait before switching again.'});
+ if(limited('demo-login:'+clientAddress(req),60))return send(res,429,{error:'Please wait before switching again.'});
  const b=await body(req);if(!['parent','staff'].includes(b.role))return send(res,400,{error:'Choose the parent or school-staff demo.'});
  const id=b.role==='staff'?1:2,email=b.role==='staff'?'staff@littleoaks.test':'parent@littleoaks.test';
  const account=await db.prepare('SELECT u.id FROM users u JOIN centres c ON c.id=u.centre WHERE u.id=? AND u.email=? AND u.role=? AND u.centre=1 AND c.slug=?').get(id,email,b.role,'little-oaks');
@@ -113,14 +114,14 @@ export const handler=async(req,res)=>{
  if(token)await db.prepare('DELETE FROM sessions WHERE token=?').run(digest(token));
  res.setHeader('Set-Cookie',`session=${t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400${remote?'; Secure':''}`);return send(res,200,{ok:true});}
  if(route==='/api/login'&&req.method==='POST'){
- if(limited('login:'+req.socket.remoteAddress))return send(res,429,{error:'Too many attempts. Try again in ten minutes.'});
+ if(limited('login:'+clientAddress(req)))return send(res,429,{error:'Too many attempts. Try again in ten minutes.'});
  const b=await body(req),u=(await db.prepare('SELECT * FROM users WHERE email=?').get(clean(b.email,254).toLowerCase()));
  if(!u||!verify(clean(b.password,200),u.password))return send(res,401,{error:'Email or password is incorrect.'});
  const t=randomBytes(32).toString('hex');(await db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(digest(t),u.id,Date.now()+86400000));
  res.setHeader('Set-Cookie',`session=${t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400${remote?'; Secure':''}`);return send(res,200,{ok:true});}
  if(route==='/api/logout'&&req.method==='POST'){if(token)(await db.prepare('DELETE FROM sessions WHERE token=?').run(digest(token)));res.setHeader('Set-Cookie','session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');return send(res,200,{ok:true});}
  if(route==='/api/enquiries'&&req.method==='POST'){
- if(limited('enquiry:'+req.socket.remoteAddress,10))return send(res,429,{error:'Please try again later.'});
+ if(limited('enquiry:'+clientAddress(req),10))return send(res,429,{error:'Please try again later.'});
  const b=await body(req),name=clean(b.name,100),email=clean(b.email,254),text=clean(b.body);
  if(!name||!/^\S+@\S+\.\S+$/.test(email)||!text)return send(res,400,{error:'Enter your name, email and enquiry.'});
  const centreId=Number(b.centre);

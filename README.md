@@ -191,3 +191,7 @@ When `DEMO_MODE=true` (explicitly configured for the hosted demo), the frontend 
 Staff Home and More → Oatle Kids for Crèches show a planned school plan. Price, device terms and access are explicitly undecided; there is no checkout, subscription activation or child-account connection. The ordinary Oatle Kids website is linked for reference. Existing Kids subscriptions and its database were not changed.
 
 Validation: switching tests cover fixed identities, unsupported roles, rejection from a non-demo account, old-session invalidation and disabled mode. Browser checks switched between both roles and opened the school-plan preview. The parent route does not expose school-only tools.
+
+## Hosted search request fix
+
+A real production Google search exposed a null `req.socket` in Vercel's request wrapper. The old rate-limit code tried to read `remoteAddress` and failed before calling Google. All request-IP rate-limit keys now use `request-context.mjs`: Vercel's validated client-IP headers on Vercel, the socket locally, and a bounded shared fallback if neither exists. Public search/profile links remain relative to the current hosted origin. Regression tests execute the Google search handler with a null socket and a fake provider response, plus validate header handling without consuming Google usage.
