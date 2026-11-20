@@ -179,6 +179,22 @@ assert.equal((await call('workspace',null,parent)).data.schoolCalendars.length,0
 await call(`school-calendars/${document.id}/publish`,{},staff);
 await call('school-calendars',{year:2027,title:'Replacement',pdf},staff);
 assert.equal((await call('workspace',null,parent)).data.schoolCalendars.length,0);
+// Pickup heads-ups, manual school approval and single-use collection confirmation.
+assert.equal((await call('pickups')).status,401);
+assert.equal((await call('pickups',{child:1,eta:10},staff)).status,403);
+const pickup=(await call('pickups',{child:1,eta:10},parent)).data;
+assert.ok(pickup.id);
+assert.equal((await call(`pickups/${pickup.id}/code`,{},parent)).status,403);
+assert.equal((await call(`pickups/${pickup.id}/acknowledge`,{},otherStaff)).status,404);
+assert.equal((await call(`pickups/${pickup.id}/acknowledge`,{},staff)).status,200);
+assert.equal((await call('pickup-collectors',{child:1,email:'parent@littleoaks.test',relationship:'Parent',identity_checked:true},staff)).status,200);
+const pickupCode=(await call(`pickups/${pickup.id}/code`,{},parent)).data;
+assert.equal((await call('pickup-scan',{code:pickupCode.token},parent)).status,403);
+assert.equal((await call('pickup-scan',{code:pickupCode.manual},staff)).data.child,'Mila');
+assert.equal((await call('pickup-scan',{code:pickupCode.token,confirm:true},staff)).status,400);
+assert.equal((await call('pickup-scan',{code:pickupCode.token,confirm:true,identity_checked:true},staff)).status,200);
+assert.equal((await call('pickup-scan',{code:pickupCode.token,confirm:true,identity_checked:true},staff)).status,409);
+assert.equal((await call('pickups',null,parent)).data.collections.length,1);
 assert.equal((await call('notifications')).status,401);
 assert.equal((await call('notifications',{email:true,push:true},parent)).status,200);
 assert.equal((await call('notifications',null,parent)).data.email,1);

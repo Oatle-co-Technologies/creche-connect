@@ -1,3 +1,4 @@
+import {preparePickups,pickupWorkspace,createPickup,changePickup,approveCollector,revokeCollector,issuePickupCode,inspectPickupCode} from './pickups.mjs';
 import {waitUntil} from '@vercel/functions';
 import {postgresDatabase} from './database.mjs';
 import {prepareNotifications,notificationSettings,enqueueEntry,validSubscription,deliverNotifications} from './notifications.mjs';
@@ -31,6 +32,7 @@ prepareDesign(db);
 prepareReportTemplates(db);
 prepareActivities(db);
 prepareNotifications(db);
+preparePickups(db);
 db.exec(`CREATE TABLE IF NOT EXISTS school_calendars(id INTEGER PRIMARY KEY,centre INTEGER NOT NULL,year INTEGER NOT NULL,title TEXT NOT NULL,filename TEXT NOT NULL,published INTEGER NOT NULL DEFAULT 0,UNIQUE(centre,year));`);
 if(!db.prepare('PRAGMA table_info(centres)').all().some(c=>c.name==='google_place_id'))db.exec("ALTER TABLE centres ADD COLUMN google_place_id TEXT NOT NULL DEFAULT ''");
 db.exec('CREATE TABLE IF NOT EXISTS google_usage(day TEXT PRIMARY KEY,requests INTEGER NOT NULL)');
@@ -59,7 +61,7 @@ const clean=(v,max=8000)=>typeof v==='string'?v.trim().slice(0,max):'';
 function send(res,status,data){res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data));}
 async function body(req,max=20000){let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>max)throw Error('Request too large');}return JSON.parse(raw||'{}');}
 const applicationOrigin=process.env.APP_PUBLIC_URL||(process.env.VERCEL_PROJECT_PRODUCTION_URL?'https://'+process.env.VERCEL_PROJECT_PRODUCTION_URL:`http://${host}:${port}`);
-const routeForNotifications=url=>/^\/api\/(entries|notifications)/.test(url||'');
+const routeForNotifications=url=>/^\/api\/(entries|notifications|pickups|pickup-scan)/.test(url||'');
 export const handler=async(req,res)=>{
  res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','same-origin');res.setHeader('X-Frame-Options','DENY');
  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
@@ -113,6 +115,18 @@ export const handler=async(req,res)=>{
  (await db.prepare('INSERT INTO enquiries(centre,name,email,body) VALUES(?,?,?,?)').run(centreId,name,email,text));return send(res,201,{ok:true});}
  if(route.startsWith('/api/')){
  if(!user)return send(res,401,{error:'Please sign in.'});
+ if(route==='/api/pickups'&&req.method==='GET')return send(res,200,await pickupWorkspace(db,user));
+ if(route==='/api/pickups'&&req.method==='POST'){
+ if(limited('pickup:'+user.id,20))return send(res,429,{error:'Please wait before sending another pickup alert.'});
+ const result=await createPickup(db,user,await body(req));if(result.entry)await enqueueEntry(db,result.entry);return send(res,result.duplicate?200:201,result);}
+ if(/^\/api\/pickups\/\d+\/(acknowledge|cancel|code)$/.test(route)&&req.method==='POST'){
+ const id=Number(route.split('/')[3]),action=route.split('/')[4];if(action==='code'){if(limited('pickup-code:'+user.id,20))return send(res,429,{error:'Please wait before requesting another code.'});return send(res,200,await issuePickupCode(db,user,id));}
+ const result=await changePickup(db,user,id,action);if(result.entry)await enqueueEntry(db,result.entry);return send(res,200,result);}
+ if(route==='/api/pickup-collectors'&&req.method==='POST')return send(res,200,await approveCollector(db,user,await body(req)));
+ if(/^\/api\/pickup-collectors\/\d+\/revoke$/.test(route)&&req.method==='POST')return send(res,200,await revokeCollector(db,user,Number(route.split('/')[3])));
+ if(route==='/api/pickup-scan'&&req.method==='POST'){
+ if(limited('pickup-scan:'+user.id,30))return send(res,429,{error:'Too many code checks. Contact the school office or wait ten minutes.'});
+ const result=await inspectPickupCode(db,user,await body(req));if(result.entry)await enqueueEntry(db,result.entry);return send(res,200,result);}
  if(route==='/api/notifications'&&req.method==='GET')return send(res,200,(await notificationSettings(db,user)));
  if(route==='/api/notifications'&&req.method==='POST'){
  const b=await body(req);if(typeof b.email!=='boolean'||typeof b.push!=='boolean')return send(res,400,{error:'Choose your notification preferences.'});
@@ -229,7 +243,7 @@ export const handler=async(req,res)=>{
  const children=user.role==='staff'?(await q('SELECT * FROM children WHERE centre=?',user.centre)):(await q('SELECT * FROM children WHERE centre=? AND parent=?',user.centre,user.id));
  const entries=user.role==='staff'?(await q('SELECT * FROM entries WHERE centre=? ORDER BY id DESC',user.centre)):(await q(`SELECT * FROM entries WHERE centre=? AND ((kind IN ('announcement','event') AND published=1) OR (kind='message' AND child IN (SELECT id FROM children WHERE parent=?)) OR (kind IN ('weekly','term') AND published=1 AND child IN (SELECT id FROM children WHERE parent=?))) ORDER BY id DESC`,user.centre,user.id,user.id));
  for(const item of entries){if(item.kind==='announcement'){const link=(await db.prepare('SELECT event FROM activity_announcements WHERE announcement=?').get(item.id));if(link&&entries.some(e=>e.id===link.event))item.activity_id=link.event;}}
- return send(res,200,{user,children,entries,schoolCalendars:(await q('SELECT id,year,title,published FROM school_calendars WHERE centre=? AND (published=1 OR ?=1) ORDER BY year DESC',user.centre,user.role==='staff'?1:0)),reportTemplates:user.role==='staff'?{term:(await getReportFields(db,user.centre,'term')),weekly:(await getReportFields(db,user.centre,'weekly'))}:null,centre:publicCentre((await db.prepare(`SELECT ${publicColumns},published FROM centres WHERE id=?`).get(user.centre))),enquiries:user.role==='staff'?(await q('SELECT * FROM enquiries WHERE centre=? ORDER BY id DESC',user.centre)):[]});}
+ return send(res,200,{user,children,entries,pickups:await pickupWorkspace(db,user),schoolCalendars:(await q('SELECT id,year,title,published FROM school_calendars WHERE centre=? AND (published=1 OR ?=1) ORDER BY year DESC',user.centre,user.role==='staff'?1:0)),reportTemplates:user.role==='staff'?{term:(await getReportFields(db,user.centre,'term')),weekly:(await getReportFields(db,user.centre,'weekly'))}:null,centre:publicCentre((await db.prepare(`SELECT ${publicColumns},published FROM centres WHERE id=?`).get(user.centre))),enquiries:user.role==='staff'?(await q('SELECT * FROM enquiries WHERE centre=? ORDER BY id DESC',user.centre)):[]});}
  if(route==='/api/report-template'&&req.method==='POST'){
  if(user.role!=='staff')return send(res,403,{error:'Only staff can customise report templates.'});
  const b=await body(req,50000);if(!['term','weekly'].includes(b.kind))return send(res,400,{error:'Choose weekly or term reports.'});
@@ -277,11 +291,11 @@ export const handler=async(req,res)=>{
  res.setHeader('Content-Type',filename.endsWith('.jpg')?'image/jpeg':filename.endsWith('.png')?'image/png':'image/webp');res.setHeader('Cache-Control','no-cache');return res.end(bytes);
  }
  const appRoute=route==='/'||route==='/discover'||route==='/login'||/^\/centres\/[a-z0-9-]+$/.test(route)||/^\/workspace(?:\/[a-z-]+)?$/.test(route);
- const files={'/privacy':'privacy.html','/terms':'terms.html','/app.js':'app.js','/sw.js':'sw.js','/manifest.webmanifest':'manifest.webmanifest','/app-icon-192.png':'app-icon-192.png','/app-icon-512.png':'app-icon-512.png','/styles.css':'styles.css','/learning-space.svg':'learning-space.svg'};
+ const files={'/privacy':'privacy.html','/terms':'terms.html','/app.js':'app.js','/sw.js':'sw.js','/pickup-qr.js':'pickup-qr.js','/manifest.webmanifest':'manifest.webmanifest','/app-icon-192.png':'app-icon-192.png','/app-icon-512.png':'app-icon-512.png','/styles.css':'styles.css','/learning-space.svg':'learning-space.svg'};
  if(appRoute)files[route]='index.html';
  if(!files[route])return send(res,404,{error:'Not found.'});
  res.setHeader('Content-Type',route.endsWith('.png')?'image/png':route.endsWith('.webmanifest')?'application/manifest+json':route.endsWith('.js')?'text/javascript':route.endsWith('.css')?'text/css':route.endsWith('.svg')?'image/svg+xml':'text/html');res.setHeader('Cache-Control','no-cache');res.end(readFileSync(path.join(here,'public',files[route])));
- }catch(e){console.error(e.message);send(res,400,{error:'The request could not be processed.'});}finally{if(process.env.VERCEL&&routeForNotifications(req.url))waitUntil(deliverNotifications(db).catch(()=>console.error('Notification processing failed.')));}
+ }catch(e){console.error(e.status?'Pickup request rejected.':e.message);send(res,e.status||400,{error:e.status?e.message:'The request could not be processed.'});}finally{if(process.env.VERCEL&&routeForNotifications(req.url))waitUntil(deliverNotifications(db).catch(()=>console.error('Notification processing failed.')));}
 };
 if(!process.env.VERCEL)http.createServer(handler).listen(port,host,()=>console.log(`Crèche Connect local development: http://${host}:${port}`));
 
