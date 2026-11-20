@@ -1,4 +1,3 @@
-import {appointmentSchema,listAppointments,bookAppointment} from './appointments.mjs';
 import {attendanceSchema,attendanceWorkspace,issueArrivalCode,markArrival,scanArrival} from './attendance.mjs';
 import {clientAddress} from './request-context.mjs';
 import {preparePickups,pickupWorkspace,createPickup,changePickup,approveCollector,revokeCollector,issuePickupCode,inspectPickupCode} from './pickups.mjs';
@@ -37,7 +36,7 @@ prepareDesign(db);
 prepareReportTemplates(db);
 prepareActivities(db);
 prepareNotifications(db);
-preparePickups(db);db.exec(attendanceSchema());db.exec(appointmentSchema());
+preparePickups(db);db.exec(attendanceSchema());
 db.exec(`CREATE TABLE IF NOT EXISTS school_calendars(id INTEGER PRIMARY KEY,centre INTEGER NOT NULL,year INTEGER NOT NULL,title TEXT NOT NULL,filename TEXT NOT NULL,published INTEGER NOT NULL DEFAULT 0,UNIQUE(centre,year));`);
 if(!db.prepare('PRAGMA table_info(centres)').all().some(c=>c.name==='google_place_id'))db.exec("ALTER TABLE centres ADD COLUMN google_place_id TEXT NOT NULL DEFAULT ''");
 db.exec('CREATE TABLE IF NOT EXISTS google_usage(day TEXT PRIMARY KEY,requests INTEGER NOT NULL)');
@@ -131,10 +130,6 @@ export const handler=async(req,res)=>{
  (await db.prepare('INSERT INTO enquiries(centre,name,email,body) VALUES(?,?,?,?)').run(centreId,name,email,text));return send(res,201,{ok:true});}
  if(route.startsWith('/api/')){
  if(!user)return send(res,401,{error:'Please sign in.'});
- if(route==='/api/staff-appointments'&&req.method==='GET')return send(res,200,{appointments:await listAppointments(db,user)});
- if(route==='/api/staff-appointments'&&req.method==='POST'){
- if(limited('staff-booking:'+user.id,5))return send(res,429,{error:'Please wait before making another booking.'});
- return send(res,200,await bookAppointment(db,user,await body(req)));}
  if(route==='/api/attendance'&&req.method==='GET')return send(res,200,await attendanceWorkspace(db,user));
  if(['/api/arrival-code','/api/attendance-arrival','/api/attendance-scan'].includes(route)&&req.method==='POST'){
  if(limited('attendance:'+user.id,30))return send(res,429,{error:'Please wait before trying another arrival code.'});
