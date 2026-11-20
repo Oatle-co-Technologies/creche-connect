@@ -7,7 +7,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 const folder=mkdtempSync(path.join(tmpdir(),'creche-test-')),file=path.join(folder,'test.sqlite'),port=14319,origin=`http://127.0.0.1:${port}`;
 let server;
-async function start(){server=spawn(process.execPath,['server.mjs'],{cwd:new URL('..',import.meta.url),env:{...process.env,PORT:String(port),DB_PATH:file},stdio:['ignore','pipe','pipe']});await new Promise((resolve,reject)=>{server.stdout.once('data',resolve);server.once('error',reject);server.once('exit',c=>reject(Error('Server exited '+c)));});}
+async function start(demo='true'){server=spawn(process.execPath,['server.mjs'],{cwd:new URL('..',import.meta.url),env:{...process.env,PORT:String(port),DB_PATH:file,DEMO_MODE:demo},stdio:['ignore','pipe','pipe']});await new Promise((resolve,reject)=>{server.stdout.once('data',resolve);server.once('error',reject);server.once('exit',c=>reject(Error('Server exited '+c)));});}
 async function stop(){if(server?.exitCode===null){server.kill();await new Promise(r=>server.once('exit',r));}}
 async function call(route,data,cookie,requestOrigin=origin){const r=await fetch(origin+'/api/'+route,{method:data?'POST':'GET',headers:{...(data?{'Content-Type':'application/json',Origin:requestOrigin}:{}),...(cookie?{Cookie:cookie}:{})},body:data?JSON.stringify(data):undefined});return {status:r.status,data:await r.json(),cookie:r.headers.get('set-cookie')?.split(';')[0]};}
 test('persisted workflows and private child access',async()=>{try{
@@ -205,4 +205,14 @@ const alertMessage=await call('entries',{kind:'message',child:1,title:'Private n
 assert.equal(alertMessage.status,201);
 const alertDb=new DatabaseSync(file);assert.equal(alertDb.prepare('SELECT COUNT(*) n FROM notification_jobs WHERE entry_id=? AND user_id=2').get(alertMessage.data.id).n,2);alertDb.close();
 await call('logout',{},parent);assert.equal((await call('workspace',null,parent)).status,401);
+// Demo roles are explicit fictional accounts; real-account sessions cannot switch.
+assert.equal((await call('demo-login',{role:'administrator'})).status,400);
+assert.equal((await call('demo-login',{role:'parent'},otherStaff)).status,403);
+const demoParent=await call('demo-login',{role:'parent'});assert.equal(demoParent.status,200);
+assert.equal((await call('session',null,demoParent.cookie)).data.user.id,2);
+const demoStaff=await call('demo-login',{role:'staff'},demoParent.cookie);assert.equal(demoStaff.status,200);
+assert.equal((await call('session',null,demoStaff.cookie)).data.user.id,1);
+assert.equal((await call('session',null,demoParent.cookie)).data.user,null);
+await stop();await start('false');assert.equal((await call('demo-login',{role:'parent'})).status,404);
+assert.equal((await call('session')).data.demoEnabled,false);
 }finally{await stop();rmSync(folder,{recursive:true,force:true});}});

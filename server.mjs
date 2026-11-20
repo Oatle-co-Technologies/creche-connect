@@ -17,6 +17,8 @@ import path from 'node:path';
 const here=path.dirname(fileURLToPath(import.meta.url));
 const port=Number(process.env.PORT||4310), host='127.0.0.1';
 const remote=!!process.env.DATABASE_URL;
+const demoEnabled=process.env.DEMO_MODE==='true'||(!remote&&process.env.DEMO_MODE!=='false');
+const isDemoUser=user=>!!user&&user.centre===1&&((user.id===1&&user.role==='staff')||(user.id===2&&user.role==='parent'));
 if(!remote)mkdirSync(path.join(here,'data'),{recursive:true});
 const db=remote?postgresDatabase(process.env.DATABASE_URL_POOLED||process.env.DATABASE_URL):new DatabaseSync(process.env.DB_PATH||path.join(here,'data/app.sqlite'));
 if(!remote){
@@ -98,7 +100,18 @@ export const handler=async(req,res)=>{
  const centre=(await db.prepare(`SELECT ${publicColumns} FROM centres WHERE slug=? AND registered=1 AND published=1`).get(route.split('/')[3]));
  return send(res,centre?200:404,centre?{centre:publicCentre(centre),reviews:(await publicReviews(db,centre.id)),myReview:user?.role==='parent'?(await db.prepare('SELECT display_name,rating,body,status FROM reviews WHERE centre=? AND author=? AND sample=0').get(centre.id,user.id))||null:null}:{error:'This crèche page is not available.'});
  }
- if(route==='/api/session'&&req.method==='GET')return send(res,200,{user:user||null});
+ if(route==='/api/session'&&req.method==='GET')return send(res,200,{user:user||null,demoEnabled:demoEnabled&&(!user||isDemoUser(user))});
+ if(route==='/api/demo-login'&&req.method==='POST'){
+ if(!demoEnabled)return send(res,404,{error:'Demo switching is not enabled.'});
+ if(user&&!isDemoUser(user))return send(res,403,{error:'Sign out of your personal account before opening a demo.'});
+ if(limited('demo-login:'+req.socket.remoteAddress,60))return send(res,429,{error:'Please wait before switching again.'});
+ const b=await body(req);if(!['parent','staff'].includes(b.role))return send(res,400,{error:'Choose the parent or school-staff demo.'});
+ const id=b.role==='staff'?1:2,email=b.role==='staff'?'staff@littleoaks.test':'parent@littleoaks.test';
+ const account=await db.prepare('SELECT u.id FROM users u JOIN centres c ON c.id=u.centre WHERE u.id=? AND u.email=? AND u.role=? AND u.centre=1 AND c.slug=?').get(id,email,b.role,'little-oaks');
+ if(!account)return send(res,404,{error:'The fictional demo account is unavailable.'});
+ const t=randomBytes(32).toString('hex');await db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(digest(t),id,Date.now()+86400000);
+ if(token)await db.prepare('DELETE FROM sessions WHERE token=?').run(digest(token));
+ res.setHeader('Set-Cookie',`session=${t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400${remote?'; Secure':''}`);return send(res,200,{ok:true});}
  if(route==='/api/login'&&req.method==='POST'){
  if(limited('login:'+req.socket.remoteAddress))return send(res,429,{error:'Too many attempts. Try again in ten minutes.'});
  const b=await body(req),u=(await db.prepare('SELECT * FROM users WHERE email=?').get(clean(b.email,254).toLowerCase()));
