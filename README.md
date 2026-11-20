@@ -195,3 +195,8 @@ Validation: switching tests cover fixed identities, unsupported roles, rejection
 ## Hosted search request fix
 
 A real production Google search exposed a null `req.socket` in Vercel's request wrapper. The old rate-limit code tried to read `remoteAddress` and failed before calling Google. All request-IP rate-limit keys now use `request-context.mjs`: Vercel's validated client-IP headers on Vercel, the socket locally, and a bounded shared fallback if neither exists. Public search/profile links remain relative to the current hosted origin. Regression tests execute the Google search handler with a null socket and a fake provider response, plus validate header handling without consuming Google usage.
+
+
+## Automatic area discovery
+
+Submitting an area or opening an area discovery link automatically loads live Google Maps matches alongside signed-up profiles. No second search button is required. Provider results are labelled separately; the current provider page returns up to ten matches, not an exhaustive directory. Errors retain the direct Maps link and a retry action, with existing usage limits unchanged. Navigation IDs prevent an older area's response from replacing a newer search.
