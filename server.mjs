@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {prepareMarketing,validatePricing,validateMenu,publicReviews} from './marketing.mjs';
 import { searchGooglePlaces } from './google-places.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
@@ -17,6 +18,7 @@ CREATE TABLE IF NOT EXISTS children(id INTEGER PRIMARY KEY,name TEXT NOT NULL, c
 CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY,centre INTEGER NOT NULL,kind TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,child INTEGER REFERENCES children(id),author INTEGER REFERENCES users(id),published INTEGER NOT NULL DEFAULT 0,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS enquiries(id INTEGER PRIMARY KEY,centre INTEGER NOT NULL,name TEXT NOT NULL,email TEXT NOT NULL,body TEXT NOT NULL,created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);`);
 prepareCentres(db);
+prepareMarketing(db);
 if(!db.prepare('PRAGMA table_info(centres)').all().some(c=>c.name==='google_place_id'))db.exec("ALTER TABLE centres ADD COLUMN google_place_id TEXT NOT NULL DEFAULT ''");
 db.exec('CREATE TABLE IF NOT EXISTS google_usage(day TEXT PRIMARY KEY,requests INTEGER NOT NULL)');
 const placesKey=process.env.GOOGLE_MAPS_API_KEY||'';
@@ -71,7 +73,7 @@ const server=http.createServer(async(req,res)=>{
  if(route==='/api/areas'&&req.method==='GET')return send(res,200,{areas:db.prepare('SELECT DISTINCT area,city FROM centres WHERE registered=1 AND published=1 ORDER BY area').all()});
  if(/^\/api\/centres\/[a-z0-9-]+$/.test(route)&&req.method==='GET') {
  const centre=db.prepare(`SELECT ${publicColumns} FROM centres WHERE slug=? AND registered=1 AND published=1`).get(route.split('/')[3]);
- return send(res,centre?200:404,centre?{centre:publicCentre(centre)}:{error:'This crèche page is not available.'});
+ return send(res,centre?200:404,centre?{centre:publicCentre(centre),reviews:publicReviews(db,centre.id),myReview:user?.role==='parent'?db.prepare('SELECT display_name,rating,body,status FROM reviews WHERE centre=? AND author=? AND sample=0').get(centre.id,user.id)||null:null}:{error:'This crèche page is not available.'});
  }
  if(route==='/api/session'&&req.method==='GET')return send(res,200,{user:user||null});
  if(route==='/api/login'&&req.method==='POST'){
@@ -97,7 +99,7 @@ const server=http.createServer(async(req,res)=>{
  }
  if(route==='/api/centre-profile'&&req.method==='POST') {
  if(user.role!=='staff')return send(res,403,{error:'Only staff can manage the public page.'});
- const b=await body(req),fields=['name','area','city','headline','introduction','about','ages','hours','address','email','phone'];
+ const b=await body(req,50000),fields=['name','area','city','headline','introduction','about','ages','hours','address','email','phone'];
  const values=fields.map(f=>clean(b[f],f==='about'?4000:f==='introduction'?500:200));
  if(values.slice(0,10).some(v=>!v)||!/^\S+@\S+\.\S+$/.test(b.email)||!/^#[0-9a-f]{6}$/i.test(b.theme))return send(res,400,{error:'Complete the required details and choose a theme colour.'});
  const features=Array.isArray(b.features)?b.features.map(v=>clean(v,80)).filter(Boolean).slice(0,8):[];
@@ -108,7 +110,11 @@ const server=http.createServer(async(req,res)=>{
   const routine=b.marketing.routine.map(item=>({title:clean(item?.title,100),description:clean(item?.description,1000)}));
   const faqs=b.marketing.faqs.map(item=>({question:clean(item?.question,200),answer:clean(item?.answer,1500)}));
   if(routine.some(item=>!item.title||!item.description)||faqs.some(item=>!item.question||!item.answer))return send(res,400,{error:'Each daily rhythm item and question needs both parts.'});
-  marketing=JSON.stringify({routine,faqs});
+  const old=db.prepare('SELECT content FROM centre_marketing WHERE centre_id=?').get(user.centre);
+  const previous=old?JSON.parse(old.content):{};
+  let pricing,menu;
+  try{pricing=b.marketing.pricing===undefined?previous.pricing||{plans:[],note:''}:validatePricing(b.marketing.pricing);menu=b.marketing.menu===undefined?previous.menu||{days:[],note:''}:validateMenu(b.marketing.menu);}catch(error){return send(res,400,{error:error.message});}
+  marketing=JSON.stringify({routine,faqs,pricing,menu});
  }
  const result=db.prepare(`UPDATE centres SET ${fields.map(f=>f+'=?').join(',')},features=?,theme=?,published=?,google_place_id=? WHERE id=? AND registered=1`).run(...values,JSON.stringify(features),b.theme,b.published===true?1:0,clean(b.google_place_id,250),user.centre);
  if(result.changes&&marketing!==undefined)db.prepare('INSERT INTO centre_marketing VALUES(?,?) ON CONFLICT(centre_id) DO UPDATE SET content=excluded.content').run(user.centre,marketing);
@@ -129,6 +135,26 @@ const server=http.createServer(async(req,res)=>{
  writeFileSync(path.join(uploadDir,filename),bytes);
  const hero='/uploads/'+filename;db.prepare('UPDATE centres SET hero_url=? WHERE id=?').run(hero,user.centre);
  return send(res,200,{hero_url:hero});
+ }
+ if(route==='/api/reviews'&&req.method==='GET'){
+ if(user.role!=='staff')return send(res,403,{error:'Only staff can moderate reviews.'});
+ return send(res,200,{reviews:db.prepare('SELECT id,display_name,rating,body,status,sample,created FROM reviews WHERE centre=? ORDER BY updated DESC,id DESC').all(user.centre)});
+ }
+ if(route==='/api/reviews'&&req.method==='POST'){
+ if(user.role!=='parent')return send(res,403,{error:'Reviews can only be submitted by a linked parent.'});
+ const b=await body(req),centre=Number(b.centre),rating=Number(b.rating),name=clean(b.display_name,60),text=clean(b.body,1500);
+ if(b.consent!==true||!name||!text||!Number.isInteger(rating)||rating<1||rating>5)return send(res,400,{error:'Add a public display name, a rating, a review and permission to publish it.'});
+ if(user.centre!==centre||!db.prepare('SELECT id FROM children WHERE centre=? AND parent=?').get(centre,user.id))return send(res,403,{error:'You can only review your child’s crèche.'});
+ if(!db.prepare('SELECT id FROM centres WHERE id=? AND registered=1 AND published=1').get(centre))return send(res,404,{error:'This crèche page is not available.'});
+ if(limited('review:'+user.id,6))return send(res,429,{error:'Please try again later.'});
+ db.prepare("INSERT INTO reviews(centre,author,display_name,rating,body) VALUES(?,?,?,?,?) ON CONFLICT(centre,author) DO UPDATE SET display_name=excluded.display_name,rating=excluded.rating,body=excluded.body,status='pending',updated=CURRENT_TIMESTAMP").run(centre,user.id,name,rating,text);
+ return send(res,201,{ok:true,status:'pending'});
+ }
+ if(/^\/api\/reviews\/\d+\/moderate$/.test(route)&&req.method==='POST'){
+ if(user.role!=='staff')return send(res,403,{error:'Only staff can moderate reviews.'});
+ const b=await body(req);if(!['approved','hidden'].includes(b.status))return send(res,400,{error:'Choose approve or hide.'});
+ const result=db.prepare('UPDATE reviews SET status=?,updated=CURRENT_TIMESTAMP WHERE id=? AND centre=? AND sample=0').run(b.status,Number(route.split('/')[3]),user.centre);
+ return send(res,result.changes?200:404,{ok:!!result.changes});
  }
  if(route==='/api/workspace'&&req.method==='GET'){
  const children=user.role==='staff'?q('SELECT * FROM children WHERE centre=?',user.centre):q('SELECT * FROM children WHERE centre=? AND parent=?',user.centre,user.id);
