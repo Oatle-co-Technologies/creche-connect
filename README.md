@@ -200,3 +200,14 @@ A real production Google search exposed a null `req.socket` in Vercel's request 
 ## Automatic area discovery
 
 Submitting an area or opening an area discovery link automatically loads live Google Maps matches alongside signed-up profiles. No second search button is required. Provider results are labelled separately; the current provider page returns up to ten matches, not an exhaustive directory. Errors retain the direct Maps link and a retry action, with existing usage limits unchanged. Navigation IDs prevent an older area's response from replacing a newer search.
+
+
+## Dashboard, messages, attendance and collection
+
+All parent/staff dashboard routes use a desktop sidebar and a collapsible side menu on small screens. Messages have a selectable list, separate reading pane and expandable composer; selecting a message is a viewing action, not a recipient read receipt.
+
+Attendance is staff-confirmed. Parents linked as the child's primary parent can generate a five-minute single-use arrival QR (or manual code). Staff preview the child/parent, confirm physical arrival, or manually record arrival. First arrival time/staff is preserved on repeated recording. Arrival codes and collection codes have different purpose prefixes and cannot be used interchangeably. Parents see only their own children's attendance; pickup-only delegates do not gain attendance access. The register shows today's arrival and confirmed collection; arrival history is bounded to the latest 300 records. Unrecorded arrival is not automatically labelled absent.
+
+Collection retains the existing school-approved collector flow: collecting parent sends a heads-up and presents their collection QR; school staff read it, verify identity and confirm. The QR dialog now displays the manual fallback immediately, contains QR rendering failures and removes expired artwork. No collector approvals are invented for the existing demo family.
+
+Run `scripts/migrate-attendance.mjs` with the production database connection before deploying to create only the new attendance/arrival-code tables. `scripts/hosted-attendance-smoke.mjs` verifies arrival and collection through hosted endpoints using disposable fictional user/child IDs and removes only its own records.

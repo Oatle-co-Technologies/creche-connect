@@ -1,3 +1,4 @@
+import {attendanceSchema,attendanceWorkspace,issueArrivalCode,markArrival,scanArrival} from './attendance.mjs';
 import {clientAddress} from './request-context.mjs';
 import {preparePickups,pickupWorkspace,createPickup,changePickup,approveCollector,revokeCollector,issuePickupCode,inspectPickupCode} from './pickups.mjs';
 import {waitUntil} from '@vercel/functions';
@@ -35,7 +36,7 @@ prepareDesign(db);
 prepareReportTemplates(db);
 prepareActivities(db);
 prepareNotifications(db);
-preparePickups(db);
+preparePickups(db);db.exec(attendanceSchema());
 db.exec(`CREATE TABLE IF NOT EXISTS school_calendars(id INTEGER PRIMARY KEY,centre INTEGER NOT NULL,year INTEGER NOT NULL,title TEXT NOT NULL,filename TEXT NOT NULL,published INTEGER NOT NULL DEFAULT 0,UNIQUE(centre,year));`);
 if(!db.prepare('PRAGMA table_info(centres)').all().some(c=>c.name==='google_place_id'))db.exec("ALTER TABLE centres ADD COLUMN google_place_id TEXT NOT NULL DEFAULT ''");
 db.exec('CREATE TABLE IF NOT EXISTS google_usage(day TEXT PRIMARY KEY,requests INTEGER NOT NULL)');
@@ -129,6 +130,10 @@ export const handler=async(req,res)=>{
  (await db.prepare('INSERT INTO enquiries(centre,name,email,body) VALUES(?,?,?,?)').run(centreId,name,email,text));return send(res,201,{ok:true});}
  if(route.startsWith('/api/')){
  if(!user)return send(res,401,{error:'Please sign in.'});
+ if(route==='/api/attendance'&&req.method==='GET')return send(res,200,await attendanceWorkspace(db,user));
+ if(['/api/arrival-code','/api/attendance-arrival','/api/attendance-scan'].includes(route)&&req.method==='POST'){
+ if(limited('attendance:'+user.id,30))return send(res,429,{error:'Please wait before trying another arrival code.'});
+ const data=await body(req),result=route==='/api/arrival-code'?await issueArrivalCode(db,user,data):route==='/api/attendance-arrival'?await markArrival(db,user,data):await scanArrival(db,user,data);return send(res,200,result);}
  if(route==='/api/pickups'&&req.method==='GET')return send(res,200,await pickupWorkspace(db,user));
  if(route==='/api/pickups'&&req.method==='POST'){
  if(limited('pickup:'+user.id,20))return send(res,429,{error:'Please wait before sending another pickup alert.'});
