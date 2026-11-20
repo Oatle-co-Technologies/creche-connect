@@ -161,3 +161,9 @@ Validation: all automated local privacy/workflow tests pass. Hosted read/write c
 Deploy updates with `vercel deploy --prod --scope vinoliamoekwas-projects --archive=tgz`; wait for Ready and verify the stable alias. Use a separate reviewed migration for future schema changes. Do not rerun the initial migration or one-time hosting-key setup against existing data/devices.
 
 Source repository: https://github.com/Oatle-co-Technologies/creche-connect (private). The README, migration instructions and deployment configuration are saved with the code; environment values, SQLite data and uploads are excluded.
+
+## Phone layout
+
+At widths up to 650px, private workspaces use a fixed bottom bar for Home, Calendar, Messages and Reports, with Notifications and staff tools under More. The menu closes on outside click, navigation or Escape. Safe-area padding keeps content clear of the bar and iPhone home indicator. Forms use larger controls, full-width submit buttons and stacked fields. Phone monthly calendars show dated activity cards with times and fees rather than requiring sideways movement; desktop/tablet and print retain full grids. Printable calendars remain independent of the phone navigation.
+
+Browser checks covered 320px parent Home/Messages/Reports/Calendar, notification access through More, staff report/editor screens and all staff menu destinations. No document overflow was found. A 768px tablet retained desktop navigation and the full calendar. These are browser viewport checks; the physical-phone keyboard and installed-app behaviour still need user-side testing.
