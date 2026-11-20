@@ -25,6 +25,7 @@ prepareMarketing(db);
 prepareDesign(db);
 prepareReportTemplates(db);
 prepareActivities(db);
+db.exec(`CREATE TABLE IF NOT EXISTS school_calendars(id INTEGER PRIMARY KEY,centre INTEGER NOT NULL,year INTEGER NOT NULL,title TEXT NOT NULL,filename TEXT NOT NULL,published INTEGER NOT NULL DEFAULT 0,UNIQUE(centre,year));`);
 if(!db.prepare('PRAGMA table_info(centres)').all().some(c=>c.name==='google_place_id'))db.exec("ALTER TABLE centres ADD COLUMN google_place_id TEXT NOT NULL DEFAULT ''");
 db.exec('CREATE TABLE IF NOT EXISTS google_usage(day TEXT PRIMARY KEY,requests INTEGER NOT NULL)');
 const placesKey=process.env.GOOGLE_MAPS_API_KEY||'';
@@ -177,11 +178,32 @@ const server=http.createServer(async(req,res)=>{
  const result=db.prepare('UPDATE reviews SET status=?,updated=CURRENT_TIMESTAMP WHERE id=? AND centre=? AND sample=0').run(b.status,Number(route.split('/')[3]),user.centre);
  return send(res,result.changes?200:404,{ok:!!result.changes});
  }
+ if(route==='/api/school-calendars'&&req.method==='POST'){
+ if(user.role!=='staff')return send(res,403,{error:'Only staff can upload calendars.'});
+ const b=await body(req,7100000),year=Number(b.year),title=clean(b.title,150);
+ if(!Number.isInteger(year)||year<2000||year>2100||!title)return send(res,400,{error:'Enter a calendar title and year (2000–2100).'});
+ if(typeof b.pdf!=='string'||!/^data:application\/pdf;base64,[A-Za-z0-9+/=]+$/.test(b.pdf))return send(res,400,{error:'Choose a PDF calendar.'});
+ const bytes=Buffer.from(b.pdf.split(',')[1],'base64');
+ if(bytes.length>5*1024*1024||bytes.subarray(0,5).toString()!=='%PDF-'||!bytes.subarray(-2048).toString().includes('%%EOF'))return send(res,400,{error:'Choose a valid PDF up to 5 MB.'});
+ const filename=randomBytes(16).toString('hex')+'.pdf';writeFileSync(path.join(uploadDir,filename),bytes);
+ db.prepare('INSERT INTO school_calendars(centre,year,title,filename) VALUES(?,?,?,?) ON CONFLICT(centre,year) DO UPDATE SET title=excluded.title,filename=excluded.filename,published=0').run(user.centre,year,title,filename);
+ return send(res,201,{ok:true});
+ }
+ if(/^\/api\/school-calendars\/\d+\/(publish|hide)$/.test(route)&&req.method==='POST'){
+ if(user.role!=='staff')return send(res,403,{error:'Only staff can share calendars.'});
+ const result=db.prepare('UPDATE school_calendars SET published=? WHERE id=? AND centre=?').run(route.endsWith('/publish')?1:0,Number(route.split('/')[3]),user.centre);
+ return send(res,result.changes?200:404,{ok:!!result.changes});
+ }
+ if(/^\/api\/school-calendars\/\d+\/file$/.test(route)&&req.method==='GET'){
+ const doc=db.prepare('SELECT * FROM school_calendars WHERE id=? AND centre=? AND (published=1 OR ?=1)').get(Number(route.split('/')[3]),user.centre,user.role==='staff'?1:0);
+ if(!doc||!existsSync(path.join(uploadDir,doc.filename)))return send(res,404,{error:'Calendar unavailable.'});
+ res.setHeader('Content-Type','application/pdf');res.setHeader('Content-Disposition','attachment; filename="school-calendar-'+doc.year+'.pdf"');res.setHeader('Cache-Control','private, no-store');return res.end(readFileSync(path.join(uploadDir,doc.filename)));
+ }
  if(route==='/api/workspace'&&req.method==='GET'){
  const children=user.role==='staff'?q('SELECT * FROM children WHERE centre=?',user.centre):q('SELECT * FROM children WHERE centre=? AND parent=?',user.centre,user.id);
  const entries=user.role==='staff'?q('SELECT * FROM entries WHERE centre=? ORDER BY id DESC',user.centre):q(`SELECT * FROM entries WHERE centre=? AND ((kind IN ('announcement','event') AND published=1) OR (kind='message' AND child IN (SELECT id FROM children WHERE parent=?)) OR (kind IN ('weekly','term') AND published=1 AND child IN (SELECT id FROM children WHERE parent=?))) ORDER BY id DESC`,user.centre,user.id,user.id);
  for(const item of entries){if(item.kind==='announcement'){const link=db.prepare('SELECT event FROM activity_announcements WHERE announcement=?').get(item.id);if(link&&entries.some(e=>e.id===link.event))item.activity_id=link.event;}}
- return send(res,200,{user,children,entries,reportTemplates:user.role==='staff'?{term:getReportFields(db,user.centre,'term'),weekly:getReportFields(db,user.centre,'weekly')}:null,centre:publicCentre(db.prepare(`SELECT ${publicColumns},published FROM centres WHERE id=?`).get(user.centre)),enquiries:user.role==='staff'?q('SELECT * FROM enquiries WHERE centre=? ORDER BY id DESC',user.centre):[]});}
+ return send(res,200,{user,children,entries,schoolCalendars:q('SELECT id,year,title,published FROM school_calendars WHERE centre=? AND (published=1 OR ?=1) ORDER BY year DESC',user.centre,user.role==='staff'?1:0),reportTemplates:user.role==='staff'?{term:getReportFields(db,user.centre,'term'),weekly:getReportFields(db,user.centre,'weekly')}:null,centre:publicCentre(db.prepare(`SELECT ${publicColumns},published FROM centres WHERE id=?`).get(user.centre)),enquiries:user.role==='staff'?q('SELECT * FROM enquiries WHERE centre=? ORDER BY id DESC',user.centre):[]});}
  if(route==='/api/report-template'&&req.method==='POST'){
  if(user.role!=='staff')return send(res,403,{error:'Only staff can customise report templates.'});
  const b=await body(req,50000);if(!['term','weekly'].includes(b.kind))return send(res,400,{error:'Choose weekly or term reports.'});
