@@ -102,7 +102,16 @@ const server=http.createServer(async(req,res)=>{
  if(values.slice(0,10).some(v=>!v)||!/^\S+@\S+\.\S+$/.test(b.email)||!/^#[0-9a-f]{6}$/i.test(b.theme))return send(res,400,{error:'Complete the required details and choose a theme colour.'});
  const features=Array.isArray(b.features)?b.features.map(v=>clean(v,80)).filter(Boolean).slice(0,8):[];
  if(!features.length)return send(res,400,{error:'Add at least one learning highlight.'});
+ let marketing;
+ if(b.marketing!==undefined){
+  if(!b.marketing||!Array.isArray(b.marketing.routine)||!Array.isArray(b.marketing.faqs)||b.marketing.routine.length>6||b.marketing.faqs.length>8)return send(res,400,{error:'Use up to six daily rhythm items and eight questions.'});
+  const routine=b.marketing.routine.map(item=>({title:clean(item?.title,100),description:clean(item?.description,1000)}));
+  const faqs=b.marketing.faqs.map(item=>({question:clean(item?.question,200),answer:clean(item?.answer,1500)}));
+  if(routine.some(item=>!item.title||!item.description)||faqs.some(item=>!item.question||!item.answer))return send(res,400,{error:'Each daily rhythm item and question needs both parts.'});
+  marketing=JSON.stringify({routine,faqs});
+ }
  const result=db.prepare(`UPDATE centres SET ${fields.map(f=>f+'=?').join(',')},features=?,theme=?,published=?,google_place_id=? WHERE id=? AND registered=1`).run(...values,JSON.stringify(features),b.theme,b.published===true?1:0,clean(b.google_place_id,250),user.centre);
+ if(result.changes&&marketing!==undefined)db.prepare('INSERT INTO centre_marketing VALUES(?,?) ON CONFLICT(centre_id) DO UPDATE SET content=excluded.content').run(user.centre,marketing);
  return send(res,result.changes?200:404,{ok:!!result.changes});
  }
  if(route==='/api/centre-hero'&&req.method==='POST') {

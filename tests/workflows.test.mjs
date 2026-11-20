@@ -45,6 +45,15 @@ assert.equal((await call('enquiries',{centre:2,name:'Other family',email:'v@exam
 assert.ok(!(await call('workspace',null,staff)).data.enquiries.some(e=>e.body==='Sunbird visit'));
 assert.equal((await call('centre-profile',null,parent)).status,403);
 const own=(await call('centre-profile',null,staff)).data.centre;
+assert.equal(own.marketing.routine.length,3);
+assert.equal(own.marketing.faqs.length,3);
+assert.equal((await call('centre-profile',{...own,marketing:{routine:[{title:'Incomplete'}],faqs:[]},published:true},staff)).status,400);
+assert.equal((await call('centres/little-oaks')).data.centre.name,own.name);
+const updatedMarketing={routine:[{title:'Welcome time',description:'A gentle beginning.'}],faqs:[{question:'Can we visit?',answer:'Send us an enquiry.'}]};
+assert.equal((await call('centre-profile',{...own,marketing:updatedMarketing,published:true},staff)).status,200);
+assert.deepEqual((await call('centres/little-oaks')).data.centre.marketing,updatedMarketing);
+assert.equal((await call('centres/sunbird-house')).data.centre.marketing.routine.length,0);
+
 assert.equal((await call('centre-profile',{...own,theme:'#223344',published:true},parent)).status,403);
 assert.equal((await call('centre-profile',{...own,theme:'url(evil)',published:true},staff)).status,400);
 assert.equal((await call('centre-profile',{...own,id:2,name:'Little Oaks updated',theme:'#223344',published:true},staff)).status,200);

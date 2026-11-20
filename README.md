@@ -84,3 +84,9 @@ Google names and addresses are not imported into SQLite, logged or cached. Only 
 ### Local activation verified — November 20, 2026
 
 Connected to the existing Oatle Technologies Google Cloud project under the requested business account. Places API (New) was enabled with user approval on the existing trial; billing was not upgraded. Google's setup flow generated a key, subsequently restricted to Places API (New). The key is kept only in ignored, permission-restricted `.env`, loaded by the server. Local Google search limit: **20 attempts per South African day**. A real Garsfontein query returned 10 external listings successfully. The displayed trial banner reported 10 days remaining at setup; continued service after the trial requires a separate billing decision. Provider-side quotas/IP restrictions still need deployment-specific configuration before public launch.
+
+## Centre homepage content
+
+Little Oaks' marketing homepage now includes section navigation, the existing hero/story/highlights, an editable daily rhythm, a visit invitation and expandable FAQs. Daily rhythm and FAQs are stored separately in `centre_marketing`; only Little Oaks gets fictional sample content. Other centres do not inherit another centre's story or timetable. Staff can edit the optional sections under Public page, using `title | description` or `question | answer` per line, or leave them blank to hide them. Profile validation rejects incomplete content before saving. Section anchors support direct links and browser navigation without reloading the page.
+
+Verified: API persistence/ownership and invalid input checks, native FAQ expansion, direct section navigation, and no horizontal overflow at 320px. Existing private workflows and Google adapter tests still pass.

@@ -30,8 +30,23 @@ export function prepareCentres(db) {
       JSON.stringify(['Story time','Sensory play','Creative exploration']),'#3d627d'],
   ];
   for (const row of examples) insert.run(...row);
+  db.exec(`CREATE TABLE IF NOT EXISTS centre_marketing (
+    centre_id INTEGER PRIMARY KEY REFERENCES centres(id), content TEXT NOT NULL
+  )`);
+  db.prepare('INSERT OR IGNORE INTO centre_marketing VALUES(1,?)').run(JSON.stringify({
+    routine: [
+      {title:'A gentle hello',description:'Time to settle in, greet friends and ease into the day with familiar play.'},
+      {title:'Little discoveries',description:'Stories, making, movement and hands-on play create space for curiosity.'},
+      {title:'Time to recharge',description:'A quieter rhythm with rest, relaxed play and time to reconnect before home.'}
+    ],
+    faqs: [
+      {question:'Can we visit before deciding?',answer:'Yes. Send an enquiry to arrange a visit, meet the team and ask about our approach.'},
+      {question:'How do we find out about fees and available places?',answer:'Tell us your child’s age and what you are looking for in the enquiry form. Our team can discuss current fees, options and availability with you.'},
+      {question:'How will we hear about our child’s day?',answer:'Enrolled families use their private parent space for announcements, messages, weekly updates and term report cards.'}
+    ]
+  }));
 }
-export const publicColumns = `id,slug,name,area,city,headline,introduction,about,ages,hours,address,email,phone,features,theme,hero_url`;
+export const publicColumns = `id,slug,name,area,city,headline,introduction,about,ages,hours,address,email,phone,features,theme,hero_url,(SELECT content FROM centre_marketing WHERE centre_id=centres.id) AS marketing`;
 export function publicCentre(row) {
-  return row ? {...row,features:JSON.parse(row.features)} : null;
+  return row ? {...row,features:JSON.parse(row.features),marketing:row.marketing?JSON.parse(row.marketing):{routine:[],faqs:[]}} : null;
 }
